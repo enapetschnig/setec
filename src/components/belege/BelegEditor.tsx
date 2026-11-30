@@ -63,8 +63,8 @@ import { Eingabezeile } from "./Eingabezeile";
 import { AngebotVersand } from "./AngebotVersand";
 import { BelegMailDialog } from "./BelegMailDialog";
 import { mailArt, mailVorgabe, versendbar } from "./mail";
-import { istRaumVorlage, raumAusEditor, vorlageEinfuegen } from "./vorlagen";
-import { useVorlagen, vorlageBerechnen } from "./vorlagenDaten";
+import { istRaumVorlage, kategorienAus, raumAusEditor, vorlageAusEditor, vorlageEinfuegen } from "./vorlagen";
+import { useVorlagen, vorlageBerechnen, vorlageSpeichern } from "./vorlagenDaten";
 import { VorlagenDialog, type VorlageWahl } from "./VorlagenDialog";
 import { VorlageSpeichernDialog } from "./VorlageSpeichernDialog";
 import { useVerlassenSchutz } from "./useVerlassenSchutz";
@@ -109,6 +109,7 @@ type Icon = ComponentType<{ className?: string }>;
  */
 export function BelegEditor({
   id, daten, startKopf, autoSprache = false, autoImport = false, autoKi = false, startVorlage, startPositionen, nachNeuAnlegen,
+  vorlageBearbeiten = false,
 }: {
   id: string;
   /** null = neuer Beleg, noch nicht in der Datenbank */
@@ -124,6 +125,11 @@ export function BelegEditor({
   startPositionen?: EditorPosition[];
   /** nach dem ersten Speichern (z. B. Rechnung am Lieferschein vermerken) */
   nachNeuAnlegen?: (id: string) => Promise<void> | void;
+  /**
+   * Die Vorlage `startVorlage` selbst bearbeiten (Stefan 30.11.2026): gleicher Editor,
+   * Speichern schreibt in die Vorlage — nie ein Angebot, keine Sicherung im Gerät.
+   */
+  vorlageBearbeiten?: boolean;
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -139,6 +145,10 @@ export function BelegEditor({
     return { k, p, s: schnappschuss(k, daten ? p : []) };
   });
   const [neu, setNeu] = useState(!daten);
+  const vorlageModus = vorlageBearbeiten && !!startVorlage && !daten;
+  /** Name/Kategorie der bearbeiteten Vorlage — und wie sie zuletzt gespeichert waren */
+  const [vorlageMeta, setVorlageMeta] = useState<{ id: string; name: string; kategorie: string } | null>(null);
+  const [vorlageMetaBasis, setVorlageMetaBasis] = useState("");
   const [beleg, setBeleg] = useState<Beleg | null>(daten?.beleg ?? null);
   const [kopf, setKopf] = useState<Kopf>(start.k);
   const [positionen, setPositionenRoh] = useState<EditorPosition[]>(start.p);
@@ -185,7 +195,7 @@ export function BelegEditor({
   }, [positionen]);
 
   const aktuell = useMemo(() => schnappschuss(kopf, positionen), [kopf, positionen]);
-  const dirty = aktuell !== basis;
+  const dirty = aktuell !== basis || (!!vorlageMeta && JSON.stringify(vorlageMeta) !== vorlageMetaBasis);
   const aktuellRef = useRef(aktuell);
   aktuellRef.current = aktuell;
   const dirtyRef = useRef(dirty);
@@ -250,6 +260,7 @@ export function BelegEditor({
   // ── Sicherung im Gerät — gegen Zurück-Geste, Absturz, leeren Akku ──
   const schluessel = sicherungsSchluessel(id, neu, kopf.typ);
   const [gefunden, setGefunden] = useState<{ s: Sicherung; schluessel: string } | null>(() => {
+    if (vorlageBearbeiten && startVorlage && !daten) return null; // Vorlage: eigene Sache, nie die Sicherung „neues Angebot“
     const k = sicherungsSchluessel(id, !daten, start.k.typ);
     const s = sicherungLesen(k);
     if (!s) return null;
@@ -261,7 +272,7 @@ export function BelegEditor({
     return { s, schluessel: k };
   });
   useEffect(() => {
-    if (gefunden || !bearbeitbar) return; // erst entscheiden: wiederherstellen oder verwerfen
+    if (gefunden || !bearbeitbar || vorlageModus) return; // erst entscheiden: wiederherstellen oder verwerfen
     if (dirty) sicherungSchreiben(schluessel, { zeit: new Date().toISOString(), basis, kopf, positionen });
     else sicherungLoeschen(schluessel);
   }, [kopf, positionen, dirty, basis, bearbeitbar, gefunden, schluessel]);
@@ -368,6 +379,7 @@ export function BelegEditor({
 
   // ── Speichern ──
   const speichernIntern = async ({ leise = false, weiterleiten = true }: { leise?: boolean; weiterleiten?: boolean } = {}): Promise<boolean> => {
+    if (vorlageModus) return vorlageSichern();
     if (!kopf.datum) {
       toast.error("Bitte ein Datum eintragen.");
       return false;
@@ -428,6 +440,39 @@ export function BelegEditor({
     }
   };
   const speichern = () => { if (!laeuft) void gesperrt(async () => { await speichernIntern(); }); };
+
+  /** Vorlage bearbeiten: Speichern ersetzt die Vorlage (Name, Kategorie, Betreff, Texte, Positionen) */
+  const vorlageSichern = async (): Promise<boolean> => {
+    if (!vorlageMeta) { toast.error("Die Vorlage ist noch nicht geladen."); return false; }
+    if (!vorlageMeta.name.trim()) { toast.error("Bitte einen Namen für die Vorlage eintragen."); return false; }
+    const falsch = positionen.findIndex((p) => zahlUngueltig(p.menge) || zahlUngueltig(p.einzelpreis));
+    if (falsch >= 0) {
+      toast.error(`Position ${falsch + 1}: Menge oder Preis ist keine Zahl — bitte korrigieren.`);
+      return false;
+    }
+    const vorher = aktuellRef.current;
+    const meta = vorlageMeta;
+    setLaeuft("speichern");
+    try {
+      await vorlageSpeichern({
+        name: meta.name, kategorie: meta.kategorie || null,
+        betreff: kopf.betreff || null, einleitung: kopf.einleitung || null, schlusstext: kopf.schlusstext || null,
+      }, vorlageAusEditor(positionen), meta.id);
+      setBasis(vorher);
+      setVorlageMetaBasis(JSON.stringify(meta));
+      void qc.invalidateQueries({ queryKey: ["angebot_vorlagen"] });
+      toast.success(`Vorlage „${meta.name.trim()}“ gespeichert`, {
+        description: "Neue Angebote aus dieser Vorlage bekommen jetzt diesen Stand.",
+        action: { label: "Zu den Angeboten", onClick: () => navigate("/angebote") },
+      });
+      return true;
+    } catch (e) {
+      toast.error((e as Error).message);
+      return false;
+    } finally {
+      setLaeuft(null);
+    }
+  };
 
   // Strg+S (Mac: Cmd+S) speichert — statt „Seite speichern unter …“ des Browsers.
   // Nicht, solange ein Dialog offen ist: dessen Eingabe steckt noch nicht im Beleg.
@@ -816,6 +861,30 @@ export function BelegEditor({
     vorlageGestartet.current = true;
     const v = startVorlagen.find((x) => x.id === startVorlage.id);
     if (!v) { toast.error("Diese Vorlage gibt es nicht mehr."); return; }
+    if (vorlageModus) {
+      // Genau so laden, wie sie gespeichert ist: Preise der Vorlage, Texte und Betreff leer, wenn sie keine hat
+      vorlageBerechnen(v, katalog, firma, stundensatz)
+        .then((r) => {
+          const p = r.wieVorlage.positionen;
+          const k = { ...kopf, betreff: v.betreff ?? "", einleitung: v.einleitung ?? "", schlusstext: v.schlusstext ?? "" };
+          const meta = { id: v.id, name: v.name, kategorie: v.kategorie ?? "" };
+          setKopf(k);
+          setPositionenRoh(p);
+          setBasis(schnappschuss(k, p));
+          setAktiverTitel([...p].reverse().find((x) => x.art === "titel")?.id ?? null);
+          setVorlageMeta(meta);
+          setVorlageMetaBasis(JSON.stringify(meta));
+          setNeu(false);
+          if (r.heute.abweichungen.length) {
+            toast.info(`${r.heute.abweichungen.length} ${r.heute.abweichungen.length === 1 ? "Preis weicht" : "Preise weichen"} vom heutigen Artikelstamm / Leistungskatalog ab`, {
+              description: "Hier stehen die Preise der Vorlage. Beim Anlegen eines Angebots wählst du, ob die heutigen gelten.",
+              duration: 8000,
+            });
+          }
+        })
+        .catch((e) => toast.error((e as Error).message));
+      return;
+    }
     vorlageBerechnen(v, katalog, firma, stundensatz)
       .then((r) => vorlageUebernehmen({ vorlage: v, positionen: (startVorlage.nachziehen ? r.heute : r.wieVorlage).positionen, abweichungen: r.heute.abweichungen, nachgezogen: startVorlage.nachziehen }))
       .catch((e) => toast.error((e as Error).message));
@@ -870,8 +939,8 @@ export function BelegEditor({
 
   // ── Kopfzeile ──
   // Mit Nummer steht die Nummer oben (kurz genug fürs Handy), die Art darunter
-  const titel = neu ? (istAngebot ? "Neues Angebot" : "Neue Rechnung") : beleg?.nummer ?? `${typText} – Entwurf`;
-  const untertitel = (
+  const titel = vorlageModus ? "Vorlage bearbeiten" : neu ? (istAngebot ? "Neues Angebot" : "Neue Rechnung") : beleg?.nummer ?? `${typText} – Entwurf`;
+  const untertitel = vorlageModus ? (vorlageMeta?.name || "Angebotsvorlage") : (
     <span className="flex min-w-0 items-center gap-1.5">
       {!neu && <StatusBadge status={anzeigeStatus} className="px-1.5 py-0 text-[11px]" />}
       <span className="truncate">
@@ -940,7 +1009,11 @@ export function BelegEditor({
     </Button>
   );
 
-  const aktionen = pc ? (
+  const aktionen = vorlageModus ? (pc ? (
+    <Button className="h-10" onClick={speichern} disabled={!!laeuft || !vorlageMeta || !dirty}>
+      <Save className="h-4 w-4" /> {laeuft === "speichern" ? "Speichert …" : dirty ? "Vorlage speichern" : "Gespeichert"}
+    </Button>
+  ) : undefined) : pc ? (
     <>
       {vorschauKnopf}
       <Button variant="outline" className="h-10" onClick={pdf} disabled={!!laeuft}>
@@ -1184,7 +1257,7 @@ export function BelegEditor({
     [positionen],
   );
 
-  const mitSeite = pc && breitGenug && seitenVorschau;
+  const mitSeite = pc && breitGenug && seitenVorschau && !vorlageModus;
   // Fertige Rechnung: die Vorschau zeigt das abgelegte Original (wie „PDF“) — hier wird nichts abgelegt, nur angezeigt
   const { data: archivPdf, isLoading: archivLaedt } = useQuery({
     queryKey: ["belege", "archiv", id],
@@ -1260,7 +1333,10 @@ export function BelegEditor({
         </section>
       )}
 
-      <BelegKopf kopf={kopf} aendern={kopfAendern} bearbeitbar={bearbeitbar} firma={firma} pc={pc} startOffen={neu && !kopf.empf_name} />
+      {vorlageModus ? (
+        <VorlageKopfKarte meta={vorlageMeta} setMeta={setVorlageMeta} betreff={kopf.betreff} setBetreff={(b) => kopfAendern({ betreff: b })}
+          kategorien={kategorienAus(startVorlagen ?? [], true)} />
+      ) : <BelegKopf kopf={kopf} aendern={kopfAendern} bearbeitbar={bearbeitbar} firma={firma} pc={pc} startOffen={neu && !kopf.empf_name} />}
       {eaDaten.data && <ErstaufnahmeBlock daten={eaDaten.data} startOffen={neu} />}
       {(angebot || ersetztQuelle.data) && (
         <p className="-mt-2 px-1 text-sm text-muted-foreground">
@@ -1332,8 +1408,8 @@ export function BelegEditor({
         <Summen netto={s.netto} ust={s.ust} brutto={s.brutto} ustSatz={kopf.ust_satz} ohneUst={ohneUst} firma={firma} kalk={kalk}
           uebersicht={uebersicht} nachlass={positionen.find(istNachlass) ?? null} summeVor={summeVorNachlass(positionen)}
           foerderung={{ text: kopf.foerderung_text ?? "", betrag: kopf.foerderung_betrag ?? null }}
-          onNachlass={bearbeitbar && anzahl > 0 && !istStorno ? (w) => setPositionen((alt) => nachlassSetzen(alt, w)) : undefined}
-          onFoerderung={bearbeitbar && !istStorno ? (w) => kopfAendern({ foerderung_text: w.text, foerderung_betrag: w.betrag }) : undefined}
+          onNachlass={bearbeitbar && anzahl > 0 && !istStorno && !vorlageModus ? (w) => setPositionen((alt) => nachlassSetzen(alt, w)) : undefined}
+          onFoerderung={bearbeitbar && !istStorno && !vorlageModus ? (w) => kopfAendern({ foerderung_text: w.text, foerderung_betrag: w.betrag }) : undefined}
           onAufschlaege={bearbeitbar && anzahl > 0 ? () => setDialog("aufschlaege") : undefined} />
       </div>
 
@@ -1376,7 +1452,7 @@ export function BelegEditor({
       )}
       </div>
 
-      {entwurf && !pc && (
+      {entwurf && !pc && !vorlageModus && (
         <Button variant="outline" className="h-12 w-full" onClick={() => void fertigFragen()} disabled={!!laeuft}>
           <Check className="h-4 w-4" /> Fertigstellen — Nummer vergeben
         </Button>
@@ -1904,5 +1980,49 @@ function FoerderungDialog({ open, onOpenChange, foerderung, zahlen, onSetzen }: 
         </p>
       )}
     </FormularDialog>
+  );
+}
+
+/** Vorlage bearbeiten: statt Kunde/Datum nur Name, Kategorie und Betreff der Vorlage */
+function VorlageKopfKarte({ meta, setMeta, betreff, setBetreff, kategorien }: {
+  meta: { id: string; name: string; kategorie: string } | null;
+  setMeta: (m: { id: string; name: string; kategorie: string }) => void;
+  betreff: string;
+  setBetreff: (b: string) => void;
+  kategorien: string[];
+}) {
+  if (!meta) {
+    return (
+      <p className="flex items-center gap-2 rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" /> Vorlage wird geladen …
+      </p>
+    );
+  }
+  return (
+    <section className="space-y-3 rounded-lg border bg-card p-4" aria-label="Vorlage">
+      <p className="rounded-md bg-primary-soft px-3 py-2 text-sm text-primary">
+        Du bearbeitest die Angebotsvorlage — Speichern ändert nur die Vorlage, es entsteht kein Angebot.
+        Neue Angebote aus der Vorlage bekommen danach diesen Stand.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="vb-name">Name der Vorlage</Label>
+          <Input id="vb-name" className="h-11 text-base" value={meta.name} maxLength={120}
+            onChange={(e) => setMeta({ ...meta, name: e.target.value })} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="vb-kat">Kategorie</Label>
+          <Input id="vb-kat" className="h-11 text-base" value={meta.kategorie} maxLength={60} list="vb-kategorien"
+            placeholder="z. B. PV-Anlage, Speicher, Wallbox" onChange={(e) => setMeta({ ...meta, kategorie: e.target.value })} />
+          <datalist id="vb-kategorien">{kategorien.map((k) => <option key={k} value={k} />)}</datalist>
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="vb-betreff">Betreff im Angebot</Label>
+        <Input id="vb-betreff" className="h-11 text-base" value={betreff} placeholder="optional"
+          onChange={(e) => setBetreff(e.target.value)} />
+      </div>
+      <p className="text-xs text-muted-foreground">Einleitung und Schlusstext stehen unten — leer lassen, dann gelten die Standardtexte aus den Einstellungen.</p>
+    </section>
   );
 }

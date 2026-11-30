@@ -239,7 +239,8 @@ export default function Belege({ typ }: { typ: Typ }) {
       )}
       {angebot && (
         <VorlagenDialog open={vorlagenOffen} onOpenChange={setVorlagenOffen} knopfText="Neues Angebot daraus"
-          onWahl={(w) => navigate(`/belege/neu?typ=angebot&vorlage=${w.vorlage.id}${w.nachgezogen ? "" : "&preise=vorlage"}`)} />
+          onWahl={(w) => navigate(`/belege/neu?typ=angebot&vorlage=${w.vorlage.id}${w.nachgezogen ? "" : "&preise=vorlage"}`)}
+          onBearbeiten={(v) => navigate(`/belege/neu?typ=angebot&vorlage=${v.id}&bearbeiten=1`)} />
       )}
     </Seite>
   );

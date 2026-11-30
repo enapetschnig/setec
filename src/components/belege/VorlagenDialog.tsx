@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowLeft, Check, LayoutTemplate, Loader2, MoreVertical, Pencil, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, FilePenLine, LayoutTemplate, Loader2, MoreVertical, Pencil, Search, Trash2 } from "lucide-react";
 import { FormularDialog } from "@/components/FormularDialog";
 import { Leer } from "@/components/Bausteine";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,7 @@ export type VorlageWahl = { vorlage: Vorlage; positionen: EditorPosition[]; abwe
  * und Leistungskatalog; was abweicht, steht da, und der Chef entscheidet.
  */
 export function VorlagenDialog({
-  open, onOpenChange, ziel, stundensatz, knopfText, onWahl,
+  open, onOpenChange, ziel, stundensatz, knopfText, onWahl, onBearbeiten,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -39,6 +39,8 @@ export function VorlagenDialog({
   /** z. B. „Neues Angebot anlegen“ statt „Einfügen“ */
   knopfText?: string;
   onWahl: (w: VorlageWahl) => void;
+  /** Positionen und Texte der Vorlage im Editor ändern (nur auf der Angebotsliste — im offenen Angebot ginge Ungespeichertes verloren) */
+  onBearbeiten?: (v: Vorlage) => void;
 }) {
   const qc = useQueryClient();
   const { firma } = useSitzung();
@@ -128,6 +130,11 @@ export function VorlagenDialog({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
+        {onBearbeiten && (
+          <DropdownMenuItem className="h-11 gap-2" onClick={() => { onOpenChange(false); onBearbeiten(v); }}>
+            <FilePenLine className="h-4 w-4" /> Bearbeiten
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem className="h-11 gap-2" onClick={() => setUmbenennen({ id: v.id, name: v.name, kategorie: v.kategorie ?? "" })}>
           <Pencil className="h-4 w-4" /> Umbenennen / Kategorie
         </DropdownMenuItem>
@@ -145,13 +152,18 @@ export function VorlagenDialog({
       titel={gewaehlt ? gewaehlt.name : "Angebotsvorlagen"}
       beschreibung={gewaehlt
         ? [gewaehlt.kategorie, vorlageUmfang(gewaehlt.positionen)].filter(Boolean).join(" · ")
-        : ziel ? `Landet unter „${ziel}“` : "Vorlage antippen zum Ansehen"}
+        : ziel ? `Landet unter „${ziel}“` : onBearbeiten ? "Antippen zum Ansehen · ⋮ zum Bearbeiten" : "Vorlage antippen zum Ansehen"}
       breite="breit"
       fuss={gewaehlt ? (
         <>
           <Button variant="outline" className="h-12" onClick={() => setGewaehltId(null)}>
             <ArrowLeft className="h-4 w-4" /> Alle Vorlagen
           </Button>
+          {onBearbeiten && (
+            <Button variant="outline" className="h-12" onClick={() => { onOpenChange(false); onBearbeiten(gewaehlt); }}>
+              <FilePenLine className="h-4 w-4" /> Vorlage bearbeiten
+            </Button>
+          )}
           <Button className="h-12 sm:min-w-56" disabled={!fassung} onClick={uebernehmen}>
             {rechnet ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
             {knopfText ?? (ziel ? `Unter „${ziel}“ einfügen` : "Einfügen")}

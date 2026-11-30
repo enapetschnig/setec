@@ -25,6 +25,7 @@ import { regieIdsAusUrl } from "@/components/regie/regieLogik";
  * /belege/neu?typ=angebot|rechnung[&projekt=<id>|&kunde=<id>|&erstaufnahme=<id>][&sprache=1][&import=1][&ki=1]
  *   [&regie=<id>,<id>] — Rechnung aus Regieberichten ohne Projekt (Rechnungen → „Noch nicht verrechnet“)
  *   [&vorlage=<id>[&preise=vorlage]] — Angebot aus einer Vorlage (sonst Preise von heute)
+ *   [&vorlage=<id>&bearbeiten=1] — die Vorlage selbst bearbeiten (Speichern schreibt in die Vorlage)
  * /belege/:id
  *
  * Neu: Startwerte aus Firma (Texte), Projekt und dessen Kunde. Gespeichert
@@ -174,6 +175,7 @@ function NeuerBeleg({ params }: { params: URLSearchParams }) {
       startVorlage={typ === "angebot" && params.get("vorlage") ? { id: params.get("vorlage")!, nachziehen: params.get("preise") !== "vorlage" } : undefined}
       startPositionen={startPositionen}
       nachNeuAnlegen={ls ? (rid) => klsRechnungSetzen(ls.id, rid) : undefined}
+      vorlageBearbeiten={typ === "angebot" && !!params.get("vorlage") && params.get("bearbeiten") === "1"}
     />
   );
 }
