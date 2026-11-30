@@ -1125,6 +1125,12 @@ Migration `20261113114000_projekte_foerderung_planung_saetze.sql`, Bausteine in 
   Artikel sind nicht buchbar (Migration `20261025200000_material_suche.sql`).
   Die Suche zeigt die exakte EAN zuerst, dann Lagerartikel; „%“ und „_“ sind
   Zeichen, keine Platzhalter.
+- **Android-Handterminal / Mengenfrage** (30.11.2026, `scanner/handscanner.ts`):
+  Geräte mit Scan-Taste tippen den Code als Tastatur + Enter. `ScanDialog`
+  erkennt das (schnelle Zeichen, auch ohne Fokus im Feld), merkt sich das
+  Gerät (Kamera nicht von selbst, Fokus im Code-Feld) und fragt nach jedem
+  Scan „Anzahl in m/Stk …“ (Schalter „Menge nach jedem Scan abfragen“). Die
+  Zahl ersetzt den Vorschlag des Scans — Scan-Seite, Regiebericht, Wareneingang.
 - Unbekannter Code → `CodeUnbekanntDialog`: vorhandenen Artikel wählen (der
   Code wird gelernt) oder neuen Artikel anlegen.
 - **QR-Etiketten für Artikel** (30.11.2026, `lib/artikelEtikett.ts`,

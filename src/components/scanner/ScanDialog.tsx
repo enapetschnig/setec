@@ -7,6 +7,10 @@ import { useIstPc } from "@/components/AppLayout";
 import { TON_KLASSE } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { leserErstellen, type Leser } from "./leser";
+import { zahlLesen } from "@/lib/format";
+import {
+  handscannerMerken, istHandscanner, istMengeEingabe, mengeFragenGewaehlt, mengeFragenLesen, mengeFragenSetzen, SCANNER_ABSTAND_MS, vomScanner,
+} from "./handscanner";
 
 /**
  * Strichcode lesen — Kamera am Handy, Code eintippen als Rückfall.
@@ -24,6 +28,14 @@ import { leserErstellen, type Leser } from "./leser";
  *   `ton: "warnung"` zeigt sie gelb (unbekannter Code, keine Verbindung).
  *   anzahl               Zähler im Kopf (z. B. Positionen der Liste);
  *                        ohne: Treffer seit dem Öffnen
+ *   Rückmeldung mit `menge` (Einheit, Vorschlag, setzen): ist „Menge abfragen“
+ *   an, fragt der Scanner gleich danach „Anzahl in m/Stk …“ — die getippte Zahl
+ *   ersetzt, was der Scan dazugezählt hat (`setzen(n)`). Gleich für Scan-Seite,
+ *   Regiebericht, Wareneingang.
+ *
+ * Android-Scanner mit eingebautem Lesegerät (MDE, `handscanner.ts`): schnell
+ * „getippte“ Codes + Enter werden erkannt — auch ohne Fokus im Feld. Das Gerät
+ * merkt sich das: Kamera nicht mehr von selbst, Fokus im Feld, Menge abfragen an.
  *
  * Kamera: Rückkamera, läuft bei `dauerhaft` weiter. Derselbe Code zählt erst
  * wieder, wenn er 1,5 s nicht mehr im Bild war — wer einen Artikel ruhig
@@ -41,7 +53,17 @@ export type ScanRueckmeldung = {
   /** zweite Zeile, z. B. „jetzt 3 Stk in der Liste“ */
   unter?: string;
   ton?: "ok" | "warnung";
+  /** Der Scan hat `vorschlag` (1 oder Packungsinhalt) gezählt — `setzen(n)` ersetzt das durch n */
+  menge?: ScanMenge;
 };
+
+export type ScanMenge = {
+  einheit: string;
+  vorschlag: number;
+  setzen: (n: number) => ScanRueckmeldung | void;
+};
+
+type Frage = ScanMenge & { nr: number; text: string };
 
 type Antwort = ScanRueckmeldung | string | null | undefined | void;
 
@@ -111,6 +133,17 @@ export function ScanDialog({
   const [blitz, setBlitz] = useState(false);
   const [eingabe, setEingabe] = useState("");
   const [tastatur, setTastatur] = useState<"numeric" | "text">("numeric");
+  const [handscanner, setHandscanner] = useState(istHandscanner);
+  const [mengeFragen, setMengeFragen] = useState(mengeFragenLesen);
+  const [frage, setFrage] = useState<Frage | null>(null);
+  const [mengeText, setMengeText] = useState("");
+  const mengeRef = useRef<HTMLInputElement>(null);
+  const mengeFragenRef = useRef(mengeFragen);
+  mengeFragenRef.current = mengeFragen;
+  /** Zeitpunkte der Tasten im Code-Feld seit dem letzten Absenden — Scanner oder Mensch? */
+  const tastenZeiten = useRef<number[]>([]);
+  /** Mehrere Zeichen auf einmal ins Feld (Scanner, der den Text „einfügt“) */
+  const aufEinmal = useRef(false);
 
   const streamRef = useRef<MediaStream | null>(null);
   const laufRef = useRef(0);
@@ -131,8 +164,8 @@ export function ScanDialog({
   const dauerhaftRef = useRef(dauerhaft);
   dauerhaftRef.current = dauerhaft;
 
-  // Handy und Tablet: Kamera sofort. PC (feiner Zeiger): erst auf Knopfdruck.
-  const kameraAuto = !pc || (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches);
+  // Handy und Tablet: Kamera sofort. PC (feiner Zeiger) und Scanner-Gerät: erst auf Knopfdruck.
+  const kameraAuto = !handscanner && (!pc || (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches));
 
   const blitzen = () => {
     setBlitz(true);
@@ -146,6 +179,7 @@ export function ScanDialog({
     if (!code || fertigRef.current) return;
     vibrieren(35);
     const nr = ++meldungRef.current;
+    setFrage(null);
     setTreffer((n) => n + 1);
     setLetzte({ nr, code, laedt: true, rm: null });
     blitzen();
@@ -168,6 +202,10 @@ export function ScanDialog({
           const rm = rueckmeldungLesen(a);
           setLetzte({ nr, code, laedt: false, rm });
           if (rm?.ton === "warnung") vibrieren([70, 60, 70]);
+          if (rm?.menge && mengeFragenRef.current) {
+            setFrage({ ...rm.menge, nr, text: rm.text });
+            setMengeText(String(rm.menge.vorschlag).replace(".", ","));
+          }
         },
         () => {
           if (meldungRef.current !== nr) return;
@@ -304,7 +342,9 @@ export function ScanDialog({
     if (!open) return;
     setTreffer(0);
     setLetzte(null);
+    setFrage(null);
     setEingabe("");
+    tastenZeiten.current = [];
     setFehler("");
     zuletztRef.current = { code: "", zeit: 0 };
     fertigRef.current = false;
@@ -370,13 +410,102 @@ export function ScanDialog({
     }
   };
 
+  /** Scanner-Gerät erkannt: merken, Kamera aus, ab jetzt Menge abfragen (wenn nicht selbst abgeschaltet) */
+  const handscannerErkannt = () => {
+    if (handscanner) return;
+    handscannerMerken();
+    setHandscanner(true);
+    if (!mengeFragenGewaehlt()) {
+      mengeFragenRef.current = true;
+      setMengeFragen(true);
+    }
+    kameraSoll.current = false;
+    kameraStoppen();
+    setZustand("aus");
+  };
+
   const eintippen = (e: FormEvent) => {
     e.preventDefault();
     const c = eingabe.trim();
     if (!c) return;
+    if (aufEinmal.current || vomScanner(tastenZeiten.current)) handscannerErkannt();
+    tastenZeiten.current = [];
+    aufEinmal.current = false;
     setEingabe("");
     melden(c);
     if (dauerhaftRef.current) eingabeRef.current?.focus();
+  };
+
+  // Scanner-Gerät ohne Fokus im Feld (Kamera lief, Fokus im Dialog): schnelle Zeichen + Enter = Code
+  useEffect(() => {
+    if (!open) return;
+    let puffer = "";
+    let zeiten: number[] = [];
+    const taste = (e: KeyboardEvent) => {
+      const ziel = e.target as HTMLElement | null;
+      if (ziel?.closest("input, textarea, [contenteditable=true]")) return;
+      const jetzt = performance.now();
+      if (zeiten.length && jetzt - zeiten[zeiten.length - 1] > SCANNER_ABSTAND_MS * 3) { puffer = ""; zeiten = []; }
+      if (e.key === "Enter") {
+        if (puffer.length >= 4 && vomScanner(zeiten)) {
+          e.preventDefault();
+          const code = puffer;
+          puffer = ""; zeiten = [];
+          handscannerErkanntRef.current();
+          melden(code);
+          window.setTimeout(() => eingabeRef.current?.focus(), 0);
+        }
+        puffer = ""; zeiten = [];
+        return;
+      }
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        puffer += e.key;
+        zeiten.push(jetzt);
+      }
+    };
+    window.addEventListener("keydown", taste, true);
+    return () => window.removeEventListener("keydown", taste, true);
+  }, [open, melden]);
+  const handscannerErkanntRef = useRef(handscannerErkannt);
+  handscannerErkanntRef.current = handscannerErkannt;
+
+  // Mengenfrage offen → Feld fokussieren und Vorschlag markieren (Tippen ersetzt ihn)
+  useEffect(() => {
+    if (!frage) return;
+    const id = window.setTimeout(() => { mengeRef.current?.focus(); mengeRef.current?.select(); }, 0);
+    return () => window.clearTimeout(id);
+  }, [frage]);
+
+  const mengeFertig = () => {
+    setFrage(null);
+    // Mit Scanner-Gerät oder am PC gleich wieder ins Code-Feld; am Handy keine Tastatur über die Kamera
+    if (handscanner || !kameraAuto) window.setTimeout(() => eingabeRef.current?.focus(), 0);
+  };
+
+  const mengeBestaetigen = (e: FormEvent) => {
+    e.preventDefault();
+    if (!frage) return;
+    const s = mengeText.trim();
+    if (!s) return mengeFertig();
+    // Hat das Gerät schon den nächsten Code ins Mengenfeld getippt? Dann zählt der Vorschlag, und weiter mit dem Code
+    if (!istMengeEingabe(s)) {
+      mengeFertig();
+      melden(s);
+      return;
+    }
+    const n = zahlLesen(s);
+    const rm = frage.setzen(n);
+    const nr = frage.nr;
+    if (rm) setLetzte((l) => (l && l.nr === nr ? { ...l, rm } : l));
+    mengeFertig();
+  };
+
+  const mengeFragenUmschalten = () => {
+    const an = !mengeFragen;
+    mengeFragenSetzen(an);
+    mengeFragenRef.current = an;
+    setMengeFragen(an);
+    if (!an) setFrage(null);
   };
 
   const zaehler = anzahl ?? treffer;
@@ -384,7 +513,8 @@ export function ScanDialog({
     zustand === "laeuft" ? "Code in den Rahmen halten"
       : zustand === "startet" ? "Kamera startet …"
         : zustand === "fehler" ? "Kamera aus — Code eintippen"
-          : "Code eintippen oder Kamera einschalten";
+          : handscanner ? "Mit dem Gerät scannen oder Code eintippen"
+            : "Code eintippen oder Kamera einschalten";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -392,6 +522,8 @@ export function ScanDialog({
         vollbild
         ohneSchliessen
         className="flex flex-col bg-black text-white"
+        // Escape in der Mengenfrage: nur die Frage schließen (der Vorschlag bleibt), nicht den Scanner
+        onEscapeKeyDown={(e) => { if (frage) { e.preventDefault(); mengeFertig(); } }}
         onOpenAutoFocus={(e) => {
           // Am Handy keine Tastatur über dem Kamerabild; am PC gleich ins Feld (Handscanner)
           e.preventDefault();
@@ -498,11 +630,42 @@ export function ScanDialog({
           style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}>
           <Treffer letzte={letzte} laeuft={zustand === "laeuft"} />
 
+          {frage ? (
+            <form onSubmit={mengeBestaetigen} className="space-y-1.5" aria-label="Menge">
+              <label htmlFor="scan-menge" className="block text-sm font-semibold">Anzahl in {frage.einheit || "Stk"}</label>
+              <div className="flex gap-2">
+                <Input
+                  id="scan-menge"
+                  ref={mengeRef}
+                  value={mengeText}
+                  onChange={(e) => setMengeText(e.target.value)}
+                  inputMode="decimal"
+                  enterKeyHint="done"
+                  autoComplete="off"
+                  aria-label={`Anzahl in ${frage.einheit || "Stk"}`}
+                  className="zahl h-12 min-w-0 flex-1 text-lg font-semibold"
+                />
+                <Button type="submit" className="h-12 shrink-0 px-5">OK</Button>
+                <Button type="button" variant="outline" className="h-12 shrink-0 px-3" onClick={mengeFertig}
+                  title="Vorschlag lassen (Esc)">Weiter</Button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={eintippen} className="flex gap-2">
             <Input
               ref={eingabeRef}
               value={eingabe}
-              onChange={(e) => setEingabe(e.target.value)}
+              onChange={(e) => {
+                if (e.target.value.length - eingabe.length >= 4) aufEinmal.current = true;
+                setEingabe(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key.length !== 1) return;
+                const jetzt = performance.now();
+                const z = tastenZeiten.current;
+                if (z.length && jetzt - z[z.length - 1] > SCANNER_ABSTAND_MS * 3) tastenZeiten.current = [];
+                tastenZeiten.current.push(jetzt);
+              }}
               inputMode={tastatur}
               enterKeyHint="send"
               autoComplete="off"
@@ -523,6 +686,17 @@ export function ScanDialog({
             </Button>
             <Button type="submit" className="h-12 shrink-0 px-5" disabled={!eingabe.trim()}>OK</Button>
           </form>
+          )}
+
+          {dauerhaft && (
+            <button type="button" role="switch" aria-checked={mengeFragen} onClick={mengeFragenUmschalten}
+              className="flex w-full items-center gap-2.5 rounded-md px-1 py-1 text-left text-sm">
+              <span className={cn("relative h-6 w-10 shrink-0 rounded-full transition-colors", mengeFragen ? "bg-primary" : "bg-muted-foreground/30")}>
+                <span className={cn("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all", mengeFragen ? "left-[1.125rem]" : "left-0.5")} />
+              </span>
+              Menge nach jedem Scan abfragen
+            </button>
+          )}
 
           {dauerhaft ? (
             <Button type="button" className="h-12 w-full text-base" onClick={() => onOpenChange(false)}>

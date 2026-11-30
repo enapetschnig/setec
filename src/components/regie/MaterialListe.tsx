@@ -86,7 +86,18 @@ export function MaterialListe({
       .eq("id", treffer.artikel_id).maybeSingle();
     if (e2 || !a) return { text: "Artikel nicht gefunden", unter: e2?.message ?? code, ton: "warnung" };
     artikelDazu(a, treffer.menge);
-    return { text: a.bezeichnung, unter: `+${zahl(treffer.menge)} ${a.einheit} in der Liste` };
+    const vorschlag = treffer.menge;
+    return {
+      text: a.bezeichnung, unter: `+${zahl(vorschlag)} ${a.einheit} in der Liste`,
+      // Mengenfrage im Scanner: die getippte Zahl ersetzt, was dieser Scan gezählt hat
+      menge: {
+        einheit: a.einheit, vorschlag,
+        setzen: (n) => {
+          artikelDazu(a, n - vorschlag);
+          return { text: a.bezeichnung, unter: `+${zahl(n)} ${a.einheit} in der Liste` };
+        },
+      },
+    };
   };
 
   const unbekanntZu = () => {

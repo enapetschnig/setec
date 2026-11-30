@@ -61,13 +61,27 @@ export function WareneingangDialog({ open, onOpenChange, bestellung: b }: {
     if (!artikelId) return { text: "Nicht in dieser Bestellung", unter: code, ton: "warnung" };
     const p = positionFuerArtikel(positionen, artikelId, (x) => menge(x.id));
     if (!p) return { text: "Nicht in dieser Bestellung", unter: code, ton: "warnung" };
-    const jetzt = runden3(menge(p.id) + (treffer?.artikel_id === artikelId ? treffer.menge : 1));
-    setMengen((m) => ({ ...m, [p.id]: mengeEingabe(jetzt) }));
+    const vorschlag = treffer?.artikel_id === artikelId ? treffer.menge : 1;
+    const vorher = menge(p.id);
     const offen = offeneMenge(p);
-    return {
+    const melden = (jetzt: number): ScanRueckmeldung => ({
       text: p.artikel.bezeichnung,
       unter: `${zahl(jetzt)} von ${zahl(offen)} ${p.artikel.einheit} offen${jetzt > offen ? " — mehr als bestellt" : ""}`,
       ton: jetzt > offen ? "warnung" : "ok",
+    });
+    const jetzt = runden3(vorher + vorschlag);
+    setMengen((m) => ({ ...m, [p.id]: mengeEingabe(jetzt) }));
+    return {
+      ...melden(jetzt),
+      // Mengenfrage im Scanner: die getippte Zahl ersetzt, was dieser Scan gezählt hat
+      menge: {
+        einheit: p.artikel.einheit, vorschlag,
+        setzen: (n) => {
+          const neu = runden3(Math.max(0, vorher + n));
+          setMengen((m) => ({ ...m, [p.id]: mengeEingabe(neu) }));
+          return melden(neu);
+        },
+      },
     };
   };
 

@@ -482,7 +482,8 @@ export default function Scan() {
 
   // ── Scannen ──────────────────────────────────────────────────────────
 
-  const rueckmeldung = (z: Zeile, packung: number): ScanRueckmeldung => {
+  /** `getippt`: die Menge kam aus der Mengenfrage — dann kein „Meter danach eintragen“ */
+  const rueckmeldung = (z: Zeile, packung: number, getippt = false): ScanRueckmeldung => {
     const n = zahlLesen(z.menge);
     const plus = packung !== 1 ? `+${zahl(packung)} · ` : "";
     if (modus === "korrektur") return { text: z.bezeichnung, unter: `${plus}gezählt: ${mengeText(n, z.einheit)}` };
@@ -497,7 +498,7 @@ export default function Scan() {
       }
     }
     // Kabel hat keinen Code je Meter: Scan = Artikel gefunden, die Meter tippt man danach
-    if (MASS_EINHEITEN.has(z.einheit) && packung === 1) {
+    if (MASS_EINHEITEN.has(z.einheit) && packung === 1 && !getippt) {
       return { text: z.bezeichnung, unter: `${mengeText(n, z.einheit)} — die genaue Menge nach dem Schließen eintragen` };
     }
     return { text: z.bezeichnung, unter: `${plus}jetzt ${mengeText(n, z.einheit)} in der Liste` };
@@ -540,8 +541,17 @@ export default function Scan() {
         return { text: "Nicht erkannt", unter: fehlerText(e), ton: "warnung" };
       }
     }
-    const z = artikelDazu(treffer.artikel, treffer.menge);
-    return rueckmeldung(z, treffer.menge);
+    const t = treffer;
+    const z = artikelDazu(t.artikel, t.menge);
+    return {
+      ...rueckmeldung(z, t.menge),
+      // Mengenfrage im Scanner: die getippte Zahl ersetzt, was dieser Scan gezählt hat
+      menge: {
+        einheit: z.einheit,
+        vorschlag: t.menge,
+        setzen: (n) => rueckmeldung(artikelDazu(t.artikel, runden3(n - t.menge)), n, true),
+      },
+    };
   };
 
   const unbekanntWeiter = () => {
