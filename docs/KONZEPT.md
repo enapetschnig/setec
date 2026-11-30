@@ -1133,7 +1133,8 @@ Migration `20261113114000_projekte_foerderung_planung_saetze.sql`, Bausteine in 
   Import gleich. Drucken: Artikelansicht „QR-Etikett“ oder Artikelliste
   „Etiketten“ (alle Suchtreffer bzw. alle mit den Filtern). Format wählbar
   (A4-Bögen 24/40/65 Stück mit „erstes freies Feld“, Etikettendrucker
-  62 × 29, 62 × 40, 54 × 25 mm), das Gerät merkt es sich. QR oben, darunter
+  62 × 29, 62 × 40, 54 × 25, 40 × 30 mm oder eigenes Maß 20–150 mm), das Gerät
+  merkt es sich. QR oben, darunter
   klein die Bezeichnung (ggf. Artikelnummer). Der QR wird als Vektor gezeichnet;
   je Code wird eine Maske gewählt, die zxing (iPhone-Scanner) in jeder Größe
   liest (`lesbaresMuster`). `artikelZuCode` erkennt die Adresse zuerst (auch

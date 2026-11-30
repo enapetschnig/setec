@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import QR from "qrcode";
 import * as Z from "@zxing/library";
 import { BinaryBitmap, HybridBinarizer, QRCodeReader, RGBLuminanceSource } from "@zxing/library";
-import { lesbaresMuster, qrZeichnen, artikelAdresse, artikelIdAusCode, ETIKETT_FORMATE, etikettAufbau, feldPosition, felderJeSeite, formatVon } from "./artikelEtikett";
+import { eigenesFormat, qrGrossGenug, lesbaresMuster, qrZeichnen, artikelAdresse, artikelIdAusCode, ETIKETT_FORMATE, etikettAufbau, feldPosition, felderJeSeite, formatVon } from "./artikelEtikett";
 
 const ID = "3f2a9c4e-1b7d-4e8a-9c0f-2d6b8e1a5c73";
 
@@ -99,5 +99,25 @@ describe("qrZeichnen", () => {
       const q = lesbaresMuster(adresse, QR, Z);
       for (const px of [3, 4, 5, 6, 7, 8, 10, 12]) expect(lesen(q, px), `${id} bei ${px} px`).toBe(adresse);
     }
+  });
+});
+
+describe("eigenes Maß", () => {
+  it("40 × 30 gibt es fest, und jedes eingetippte Maß im Bereich passt (QR und Text im Etikett)", () => {
+    expect(formatVon("rolle-40x30")).toMatchObject({ breite: 40, hoehe: 30 });
+    for (const [b, h] of [[20, 20], [40, 30], [25, 54], [100, 50], [150, 150], [62.5, 23.5]]) {
+      const f = eigenesFormat(b, h)!;
+      expect(f, `${b}×${h}`).not.toBeNull();
+      expect(felderJeSeite(f)).toBe(1);
+      const m = etikettAufbau(f);
+      expect(m.textY + m.zeile * (f.namenZeilen + (f.nummer ? 1 : 0)), `${b}×${h}`).toBeLessThanOrEqual(h + 0.01);
+      expect(qrGrossGenug(f), `${b}×${h}`).toBe(true);
+    }
+    expect(eigenesFormat(62.5, 23.5)!.name).toBe("Etikettendrucker · 62,5 × 23,5 mm");
+  });
+  it("außerhalb 20–150 mm oder keine Zahl → null", () => {
+    expect(eigenesFormat(19, 30)).toBeNull();
+    expect(eigenesFormat(40, 151)).toBeNull();
+    expect(eigenesFormat(Number.NaN, 30)).toBeNull();
   });
 });

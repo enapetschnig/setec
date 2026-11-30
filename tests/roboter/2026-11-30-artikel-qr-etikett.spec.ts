@@ -170,3 +170,44 @@ test("Stillgelegter Artikel: Artikelliste öffnet ihn über den QR-Code, die Sca
   expect(ort.id).toBeTruthy();
   await ctx.close();
 });
+
+test("PC: Etikettendrucker 40 × 30 mm und eigenes Maß (wird gemerkt)", async ({ page }) => {
+  const chef = await konto("chef");
+  const a = await artikelAnlegen("E-1", `${wortNeu()} Schuko Steckdose weiß`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  wache(page);
+  await anmelden(page, chef);
+  await page.goto(`/artikel/${a.id}`);
+  const dialog = page.getByRole("dialog");
+
+  await page.getByRole("button", { name: "QR-Etikett drucken" }).click();
+  await dialog.getByLabel("Etikettenformat").click();
+  await page.getByRole("option", { name: /40 × 30 mm/ }).click();
+  await dialog.getByRole("button", { name: "PDF erstellen" }).click();
+  let pdf = await pdfAusVorschau(page);
+  expect(seitenMasse(pdf).map(([b, h]) => [mm(b), mm(h)])).toEqual([[40, 30]]);
+  expect(pdf).toContain(a.bezeichnung);
+  await page.getByRole("button", { name: "Schließen" }).filter({ hasText: "Schließen" }).click();
+
+  // Eigenes Maß: ungültig → Knopf gesperrt mit Hinweis; gültig → Seite in genau diesem Maß
+  await page.getByRole("button", { name: "QR-Etikett drucken" }).click();
+  await dialog.getByLabel("Etikettenformat").click();
+  await page.getByRole("option", { name: /eigenes Maß/ }).click();
+  await dialog.getByLabel("Breite (mm)").fill("10");
+  await expect(dialog.getByText(/zwischen 20 und 150 mm/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "PDF erstellen" })).toBeDisabled();
+  await dialog.getByLabel("Breite (mm)").fill("57");
+  await dialog.getByLabel("Höhe (mm)").fill("32,5");
+  await dialog.getByLabel("Anzahl", { exact: true }).fill("2");
+  await dialog.getByRole("button", { name: "PDF erstellen" }).click();
+  pdf = await pdfAusVorschau(page);
+  expect(seitenMasse(pdf).map(([b, h]) => [mm(b), mm(h)])).toEqual([[57, 32.5], [57, 32.5]]);
+  await page.getByRole("button", { name: "Schließen" }).filter({ hasText: "Schließen" }).click();
+
+  // Nach dem Neuladen steht das eigene Maß wieder da
+  await page.reload();
+  await page.getByRole("button", { name: "QR-Etikett drucken" }).click();
+  await expect(dialog.getByLabel("Etikettenformat")).toContainText("eigenes Maß");
+  await expect(dialog.getByLabel("Breite (mm)")).toHaveValue("57");
+  await expect(dialog.getByLabel("Höhe (mm)")).toHaveValue("32,5");
+});

@@ -58,7 +58,36 @@ export const ETIKETT_FORMATE: EtikettFormat[] = [
     id: "rolle-54x25", name: "Etikettendrucker · 54 × 25 mm", unter: "z. B. Dymo 11352",
     breite: 54, hoehe: 25, namenZeilen: 1, schrift: 6, nummer: false,
   },
+  {
+    id: "rolle-40x30", name: "Etikettendrucker · 40 × 30 mm", unter: "z. B. Zebra, Brother oder Thermodrucker mit 40 × 30 mm",
+    breite: 40, hoehe: 30, namenZeilen: 2, schrift: 6, nummer: false,
+  },
 ];
+
+/** Grenzen für „Eigenes Maß“ (Etikettendrucker, eine Seite je Etikett) */
+export const EIGEN_MIN = 20;
+export const EIGEN_MAX = 150;
+export const EIGEN_ID = "eigen";
+
+/**
+ * Etikettendrucker mit frei eingetipptem Maß (Stefan 30.11.: „generell einstellen können“).
+ * Schrift und Zeilen wachsen mit der Höhe; ungültige Werte → null.
+ */
+export function eigenesFormat(breite: number, hoehe: number): EtikettFormat | null {
+  if (![breite, hoehe].every((v) => Number.isFinite(v) && v >= EIGEN_MIN && v <= EIGEN_MAX)) return null;
+  const b = Math.round(breite * 10) / 10, h = Math.round(hoehe * 10) / 10;
+  const zahl = (v: number) => String(v).replace(".", ",");
+  return {
+    id: EIGEN_ID, name: `Etikettendrucker · ${zahl(b)} × ${zahl(h)} mm`, unter: "eigenes Maß",
+    breite: b, hoehe: h,
+    namenZeilen: h >= 28 ? 2 : 1,
+    schrift: h < 24 ? 5 : h < 36 ? 6 : 7,
+    nummer: h >= 36,
+  };
+}
+
+/** Ist der QR-Code auf diesem Format groß genug (≥ 12 mm), um zuverlässig gescannt zu werden? */
+export const qrGrossGenug = (f: EtikettFormat) => etikettAufbau(f).qr >= 12;
 
 export const STANDARD_FORMAT = ETIKETT_FORMATE[0];
 

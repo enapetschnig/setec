@@ -10,15 +10,29 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { istMobilGeraet, pdfTeilenOderLaden } from "@/lib/pdfBasis";
 import { zahl } from "@/lib/format";
 import {
-  artikelAdresse, artikelEtikettenPdf, ETIKETT_FORMATE, etikettAufbau, felderJeSeite, formatVon,
-  type EtikettArtikel, type EtikettFormat,
+  artikelAdresse, artikelEtikettenPdf, EIGEN_ID, EIGEN_MAX, EIGEN_MIN, eigenesFormat, ETIKETT_FORMATE, etikettAufbau,
+  felderJeSeite, formatVon, qrGrossGenug, type EtikettArtikel, type EtikettFormat,
 } from "@/lib/artikelEtikett";
 
 const FORMAT_MERKEN = "artikel-etikett-format";
+const EIGEN_MERKEN = "artikel-etikett-eigen";
 
-function formatLesen(): EtikettFormat {
-  try { return formatVon(localStorage.getItem(FORMAT_MERKEN)); } catch { return formatVon(null); }
+function gemerkt(schluessel: string): string | null {
+  try { return localStorage.getItem(schluessel); } catch { return null; }
 }
+function merken(schluessel: string, wert: string) {
+  try { localStorage.setItem(schluessel, wert); } catch { /* privates Fenster */ }
+}
+function formatIdLesen(): string {
+  const id = gemerkt(FORMAT_MERKEN);
+  return id === EIGEN_ID ? id : formatVon(id).id;
+}
+/** „Breite×Höhe“ des eigenen Maßes, Vorgabe 40 × 30 */
+function eigenLesen(): [string, string] {
+  const [b, h] = (gemerkt(EIGEN_MERKEN) ?? "").split("x");
+  return [b || "40", h || "30"];
+}
+const mmLesen = (s: string) => Number(s.replace(",", ".").trim());
 
 /**
  * QR-Etiketten drucken — für einen Artikel (Artikelansicht) oder viele
@@ -34,7 +48,9 @@ export function EtikettDialog({
   laden?: () => Promise<EtikettArtikel[]>;
   anzahlArtikel: number;
 }) {
-  const [format, setFormat] = useState<EtikettFormat>(formatLesen);
+  const [formatId, setFormatId] = useState(formatIdLesen);
+  const [eigenB, setEigenB] = useState(() => eigenLesen()[0]);
+  const [eigenH, setEigenH] = useState(() => eigenLesen()[1]);
   const [anzahl, setAnzahl] = useState("1");
   const [ab, setAb] = useState("1");
   const [laeuft, setLaeuft] = useState(false);
@@ -45,11 +61,19 @@ export function EtikettDialog({
   }, [open]);
 
   const formatWaehlen = (id: string) => {
-    const f = formatVon(id);
-    setFormat(f);
+    setFormatId(id);
     setAb("1");
-    try { localStorage.setItem(FORMAT_MERKEN, f.id); } catch { /* privates Fenster */ }
+    merken(FORMAT_MERKEN, id);
   };
+  const eigenSetzen = (b: string, h: string) => {
+    setEigenB(b);
+    setEigenH(h);
+    merken(EIGEN_MERKEN, `${b}x${h}`);
+  };
+
+  // Eigenes Maß ungültig → null (PDF-Knopf gesperrt); fürs Muster dann das Standardformat
+  const gewaehlt: EtikettFormat | null = formatId === EIGEN_ID ? eigenesFormat(mmLesen(eigenB), mmLesen(eigenH)) : formatVon(formatId);
+  const format = gewaehlt ?? formatVon(null);
 
   const n = Math.max(1, Math.floor(Number(anzahl.replace(",", ".")) || 1));
   const proSeite = felderJeSeite(format);
@@ -62,7 +86,8 @@ export function EtikettDialog({
     try {
       const liste = artikel ?? (laden ? await laden() : []);
       if (!liste.length) throw new Error("Keine Artikel ausgewählt.");
-      const d = await artikelEtikettenPdf(liste, format, { anzahl: n, ab: start });
+      if (!gewaehlt) throw new Error(`Breite und Höhe zwischen ${EIGEN_MIN} und ${EIGEN_MAX} mm eintragen.`);
+      const d = await artikelEtikettenPdf(liste, gewaehlt, { anzahl: n, ab: start });
       onOpenChange(false);
       if (istMobilGeraet()) await pdfTeilenOderLaden(d.blob, d.dateiname);
       else setVorschau({ blob: d.blob, dateiname: d.dateiname });
@@ -84,7 +109,7 @@ export function EtikettDialog({
         fuss={
           <>
             <Button variant="outline" className="h-12" onClick={() => onOpenChange(false)} disabled={laeuft}>Abbrechen</Button>
-            <Button className="h-12" onClick={() => void erstellen()} disabled={laeuft}>
+            <Button className="h-12" onClick={() => void erstellen()} disabled={laeuft || !gewaehlt}>
               {laeuft ? <Loader2 className="h-4 w-4 animate-spin" /> : <QrCode className="h-4 w-4" />} PDF erstellen
             </Button>
           </>
@@ -93,18 +118,38 @@ export function EtikettDialog({
         <div className="space-y-5">
           <div className="space-y-1.5">
             <Label htmlFor="etikett-format">Format</Label>
-            <Select value={format.id} onValueChange={formatWaehlen}>
+            <Select value={formatId} onValueChange={formatWaehlen}>
               <SelectTrigger id="etikett-format" className="h-12 text-base" aria-label="Etikettenformat"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {ETIKETT_FORMATE.map((f) => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}
+                <SelectItem value={EIGEN_ID}>Etikettendrucker · eigenes Maß …</SelectItem>
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              {format.unter}
+              {formatId === EIGEN_ID ? "Maß wie auf der Etikettenrolle" : format.unter}
               {!format.bogen && " · im Druckdialog dieselbe Etikettengröße wählen, Skalierung 100 %"}
               {format.bogen && " · beim Drucken „Tatsächliche Größe“ bzw. 100 % wählen"}
             </p>
           </div>
+
+          {formatId === EIGEN_ID && (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="etikett-breite">Breite (mm)</Label>
+                  <Input id="etikett-breite" value={eigenB} onChange={(e) => eigenSetzen(e.target.value, eigenH)} inputMode="decimal" className="h-12 text-base" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="etikett-hoehe">Höhe (mm)</Label>
+                  <Input id="etikett-hoehe" value={eigenH} onChange={(e) => eigenSetzen(eigenB, e.target.value)} inputMode="decimal" className="h-12 text-base" />
+                </div>
+              </div>
+              {!gewaehlt && <p className="text-xs text-destructive">Breite und Höhe zwischen {EIGEN_MIN} und {EIGEN_MAX} mm eintragen.</p>}
+            </div>
+          )}
+          {gewaehlt && !qrGrossGenug(gewaehlt) && (
+            <p className="text-xs text-destructive">Sehr klein — der QR-Code wird unter 12 mm und lässt sich schlecht scannen.</p>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
