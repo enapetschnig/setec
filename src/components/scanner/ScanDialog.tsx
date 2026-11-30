@@ -595,7 +595,11 @@ export function ScanDialog({
               {zustand === "aus" && (
                 <>
                   <ScanBarcode className="h-10 w-10 text-white/60" />
-                  <p className="max-w-sm text-sm text-white/85">Mit dem Handscanner ins Feld scannen oder den Code eintippen.</p>
+                  <p className="max-w-sm text-sm text-white/85">
+                    {handscanner
+                      ? "Scan-Taste am Gerät drücken oder den Code eintippen. Solange die Kamera läuft, ist die Scan-Taste gesperrt."
+                      : "Mit dem Handscanner ins Feld scannen oder den Code eintippen."}
+                  </p>
                   <Button type="button" variant="outline" className="h-11 border-white/40 bg-transparent text-white hover:bg-white/10 hover:text-white"
                     onClick={() => void kameraStarten()}>
                     <Camera className="h-4 w-4" /> Kamera einschalten
@@ -603,6 +607,19 @@ export function ScanDialog({
                 </>
               )}
             </div>
+          )}
+
+          {/* Android-Handterminals (Scan-Taste): Das Scanmodul hängt am Kamera-System — solange die
+              App die Kamera hält, ist die Taste gesperrt (Christoph, FARSET F7). Einmal tippen = gemerkt. */}
+          {(zustand === "laeuft" || zustand === "startet") && (
+            <button type="button"
+              onClick={() => {
+                if (handscanner) { kameraSoll.current = false; kameraStoppen(); setZustand("aus"); } else handscannerErkannt();
+                window.setTimeout(() => eingabeRef.current?.focus(), 0);
+              }}
+              className="absolute left-3 top-3 flex h-11 items-center gap-2 rounded-full bg-black/60 px-4 text-sm font-semibold text-white">
+              <ScanBarcode className="h-4 w-4" /> {handscanner ? "Kamera aus · Scan-Taste" : "Gerät mit Scan-Taste"}
+            </button>
           )}
 
           {zustand === "laeuft" && (lichtMoeglich || zoomBereich) && (
