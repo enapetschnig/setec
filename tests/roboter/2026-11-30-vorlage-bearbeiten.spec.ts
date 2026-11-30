@@ -108,3 +108,44 @@ test("Handy: Vorlage bearbeiten ohne Kunde und Fertigstellen, Speichern unten", 
     await admin.from("angebot_vorlagen").delete().eq("id", v!.id);
   }
 });
+
+// Gegenprobe: „Mehr → Aus Vorlage“ beim Bearbeiten fügt nur Positionen ein — Betreff/Texte der fremden
+// Vorlage dürfen nicht in der bearbeiteten landen (leerer Betreff bleibt leer).
+test("Vorlage bearbeiten: andere Vorlage einfügen übernimmt keinen fremden Betreff", async ({ page }) => {
+  const chef = await konto("chef");
+  const ZIEL = `${LAUF} Ziel ohne Betreff`;
+  const QUELLE = `${LAUF} Quelle mit Betreff`;
+  const pos = (b: string) => [
+    { art: "pauschale", bezeichnung: b, langtext: null, menge: 1, einheit: "Psch", einzelpreis: 50, ek_preis: null, minuten: null, artikel_id: null, leistung_id: null },
+  ];
+  const { data, error } = await admin.from("angebot_vorlagen").insert([
+    { name: ZIEL, betreff: null, einleitung: null, schlusstext: null, kategorie: null, positionen: pos("Ziel-Position"), netto: 50 },
+    { name: QUELLE, betreff: `${LAUF} Fremder Betreff`, einleitung: "Fremde Einleitung", schlusstext: "Fremder Schluss", kategorie: null, positionen: pos("Quell-Position"), netto: 50 },
+  ]).select("id, name");
+  if (error) throw error;
+  const id = (n: string) => data!.find((v) => v.name === n)!.id;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  wache(page);
+  await anmelden(page, chef);
+  try {
+    await page.goto(`/belege/neu?typ=angebot&vorlage=${id(ZIEL)}&bearbeiten=1`);
+    await expect(page.getByLabel("Name der Vorlage")).toHaveValue(ZIEL, { timeout: 60_000 });
+    await page.getByRole("button", { name: "Mehr" }).click();
+    await page.getByRole("menuitem", { name: "Aus Vorlage" }).click();
+    await page.getByLabel("Vorlagen suchen").fill(QUELLE);
+    await page.getByRole("button", { name: new RegExp(QUELLE) }).first().click();
+    await page.getByRole("button", { name: /einfügen$/i }).click();
+    await expect(page.getByLabel("Bezeichnung 2", { exact: true })).toHaveValue("Quell-Position");
+    await expect(page.getByLabel("Betreff im Angebot")).toHaveValue("");
+    await expect(page.getByRole("dialog")).toHaveCount(0); // Strg+S speichert nicht, solange ein Dialog offen ist
+    await page.keyboard.press("Control+s");
+    await expect(page.getByText(`Vorlage „${ZIEL}“ gespeichert`)).toBeVisible();
+    const { data: nachher } = await admin.from("angebot_vorlagen").select("betreff, einleitung, schlusstext, positionen").eq("id", id(ZIEL)).single();
+    expect(nachher!.betreff).toBeNull();
+    expect(nachher!.einleitung).toBeNull();
+    expect(nachher!.schlusstext).toBeNull();
+    expect((nachher!.positionen as { bezeichnung: string }[]).map((p) => p.bezeichnung)).toEqual(["Ziel-Position", "Quell-Position"]);
+  } finally {
+    await admin.from("angebot_vorlagen").delete().in("id", [id(ZIEL), id(QUELLE)]);
+  }
+});

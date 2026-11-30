@@ -835,7 +835,9 @@ export function BelegEditor({
     const { liste, letzterTitel } = vorlageEinfuegen(positionen, neue, aktiverTitel);
     setPositionen(liste);
     if (letzterTitel) setAktiverTitel(letzterTitel);
-    setKopf((k) => ({
+    // Beim Bearbeiten einer Vorlage nur die Positionen — Betreff/Texte der bearbeiteten Vorlage bleiben,
+    // sonst würde der fremde Betreff (bzw. Name) dauerhaft in ihr gespeichert
+    if (!vorlageModus) setKopf((k) => ({
       ...k,
       // Eigener Betreff der Vorlage gilt immer; eine Raum-Vorlage (ohne Betreff gespeichert) gibt keinen —
       // ihr Name ist der Titel
