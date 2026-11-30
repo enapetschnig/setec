@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { codeVarianten } from "@/lib/strichcode";
+import { artikelIdAusCode } from "@/lib/artikelEtikett";
 
 export type CodeTreffer = {
   artikel_id: string;
@@ -18,6 +19,14 @@ export type CodeTreffer = {
  * Wirft bei Verbindungsfehlern, null = unbekannt.
  */
 export async function artikelZuCode(roh: string): Promise<CodeTreffer | null> {
+  // Eigenes QR-Etikett der App (Adresse …/artikel/<id>). Wie bei der EAN nur
+  // aktive Artikel — stillgelegte sind nicht buchbar (die Artikelliste öffnet sie trotzdem)
+  const eigen = artikelIdAusCode(roh);
+  if (eigen) {
+    const { data, error } = await supabase.from("artikel").select("id").eq("id", eigen).eq("aktiv", true).maybeSingle();
+    if (error) throw error;
+    return data ? { artikel_id: data.id, menge: 1, code: roh.trim() } : null;
+  }
   const varianten = codeVarianten(roh);
   if (!varianten.length) return null;
   const antworten = await Promise.all(varianten.map((v) => supabase.rpc("artikel_zu_code", { p_code: v })));

@@ -1127,6 +1127,18 @@ Migration `20261113114000_projekte_foerderung_planung_saetze.sql`, Bausteine in 
   Zeichen, keine Platzhalter.
 - Unbekannter Code → `CodeUnbekanntDialog`: vorhandenen Artikel wählen (der
   Code wird gelernt) oder neuen Artikel anlegen.
+- **QR-Etiketten für Artikel** (30.11.2026, `lib/artikelEtikett.ts`,
+  `EtikettDialog`): jeder Artikel hat seinen QR-Code von selbst — die Adresse
+  `/artikel/<id>` (wie bei Anlagen), nichts zu speichern, bleibt bei Name/Preis/
+  Import gleich. Drucken: Artikelansicht „QR-Etikett“ oder Artikelliste
+  „Etiketten“ (alle Suchtreffer bzw. alle mit den Filtern). Format wählbar
+  (A4-Bögen 24/40/65 Stück mit „erstes freies Feld“, Etikettendrucker
+  62 × 29, 62 × 40, 54 × 25 mm), das Gerät merkt es sich. QR oben, darunter
+  klein die Bezeichnung (ggf. Artikelnummer). Der QR wird als Vektor gezeichnet;
+  je Code wird eine Maske gewählt, die zxing (iPhone-Scanner) in jeder Größe
+  liest (`lesbaresMuster`). `artikelZuCode` erkennt die Adresse zuerst (auch
+  alte Domains; buchbar nur aktive, die Artikelliste öffnet auch stillgelegte) — gilt für Scan-Seite, Regiebericht,
+  Wareneingang, Artikelliste; die Handy-Kamera öffnet den Artikel.
 - Import (Artikelstamm → „Import“, Chef): **DATANORM 4/5** (eine oder mehrere
   Dateien eines Lieferanten) oder **CSV** (Trennzeichen, Kopfzeile, Spalten
   und Zahlenformat automatisch, Spalten von Hand korrigierbar).

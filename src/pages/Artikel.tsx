@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { BadgePercent, ChevronLeft, Percent, ChevronRight, Loader2, Package, Plus, ScanBarcode, Search, SearchX, Sparkles, Upload } from "lucide-react";
+import { BadgePercent, ChevronLeft, Percent, ChevronRight, Loader2, Package, Plus, QrCode, ScanBarcode, Search, SearchX, Sparkles, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Seite } from "@/components/PageHeader";
 import { KatalogReiter } from "@/components/stamm/KatalogReiter";
@@ -12,6 +12,9 @@ import { useVerzoegert } from "@/components/material/ArtikelSuche";
 import { ScanDialog } from "@/components/scanner/ScanDialog";
 import { artikelZuCode } from "@/components/scanner/artikelZuCode";
 import { ArtikelDialog } from "@/components/stamm/ArtikelDialog";
+import { EtikettDialog } from "@/components/material/EtikettDialog";
+import { alleZeilen } from "@/lib/abfrage";
+import { artikelIdAusCode, type EtikettArtikel } from "@/lib/artikelEtikett";
 import { ImportDialog } from "@/components/stamm/ImportDialog";
 import { RabatteDialog } from "@/components/stamm/RabatteDialog";
 import { fehlerText, useArtikelGruppen, useBestandSummen, useLieferanten } from "@/components/stamm/stammDaten";
@@ -81,6 +84,7 @@ export default function ArtikelSeite() {
   };
   const [importOffen, setImportOffen] = useState(false);
   const [scanOffen, setScanOffen] = useState(false);
+  const [etikettenOffen, setEtikettenOffen] = useState(false);
   const { data: lieferanten = [] } = useLieferanten();
   const { data: bestaende = {} } = useBestandSummen();
   // Hersteller (mit Anzahl) des gewählten Lieferanten — „-“ = ohne Hersteller
@@ -162,6 +166,14 @@ export default function ArtikelSeite() {
   const gekappt = sucheAktiv && (suche.data?.length ?? 0) >= SUCHE_MAX;
   const gefiltert = !!q || kategorie !== "alle" || lieferant !== "alle" || hersteller !== "alle" || nurLager || inaktive;
 
+  // Etiketten für alles, was die Liste gerade zeigt (Suchtreffer bzw. alle Seiten mit diesen Filtern)
+  const etikettenLaden = async (): Promise<EtikettArtikel[]> => {
+    if (sucheAktiv) return treffer.map((a) => ({ id: a.id, bezeichnung: a.bezeichnung, artikelnummer: a.artikelnummer }));
+    const f = listenFilter;
+    return alleZeilen<EtikettArtikel>((von, bis) => artikelGefiltert("id, bezeichnung, artikelnummer", f)
+      .order("bezeichnung").order("id").range(von, bis) as unknown as PromiseLike<{ data: EtikettArtikel[] | null; error: unknown }>);
+  };
+
   const blaettern = (richtung: number) => {
     setSeite((s) => Math.max(0, s + richtung));
     window.scrollTo({ top: 0 });
@@ -181,8 +193,11 @@ export default function ArtikelSeite() {
         a = data;
       } else {
         // Inaktive kennt der Scanner nicht — im Stamm sollen sie trotzdem auftauchen
+        const eigen = artikelIdAusCode(code);
         const varianten = codeVarianten(code);
-        const { data, error } = await supabase.from("artikel").select("*").in("ean", varianten).order("created_at").limit(1);
+        const { data, error } = eigen
+          ? await supabase.from("artikel").select("*").eq("id", eigen).limit(1)
+          : await supabase.from("artikel").select("*").in("ean", varianten).order("created_at").limit(1);
         if (error) throw error;
         a = data?.[0] ?? null;
       }
@@ -243,6 +258,10 @@ export default function ArtikelSeite() {
               <Upload className="h-4 w-4" /><span className="hidden sm:inline">Import</span>
             </Button>
           )}
+          <Button variant="outline" className="h-11 px-3" onClick={() => setEtikettenOffen(true)} disabled={laedt || !gesamt}
+            aria-label="QR-Etiketten drucken" title={gefiltert ? "QR-Etiketten für die gezeigten Artikel" : "QR-Etiketten — vorher filtern oder suchen, sonst für alle"}>
+            <QrCode className="h-4 w-4" /><span className="hidden sm:inline">Etiketten</span>
+          </Button>
           <Button className="h-11 px-3" onClick={() => setDialog({ artikel: null })} aria-label="Neuer Artikel">
             <Plus className="h-4 w-4" /><span className="hidden sm:inline">Neuer Artikel</span>
           </Button>
@@ -420,6 +439,7 @@ export default function ArtikelSeite() {
       )}
       {istChef && <ImportDialog open={importOffen} onOpenChange={setImportOffen} />}
       {istChef && <RabatteDialog open={rabatteOffen} onOpenChange={setRabatteOffen} />}
+      <EtikettDialog open={etikettenOffen} onOpenChange={setEtikettenOffen} laden={etikettenLaden} anzahlArtikel={gesamt} />
       <ScanDialog open={scanOffen} onOpenChange={setScanOffen} onCode={gescannt} titel="Artikel per Strichcode finden" />
     </Seite>
   );

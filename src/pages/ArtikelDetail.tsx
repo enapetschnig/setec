@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  Camera, Check, ChevronLeft, ChevronRight, FileText, ImageOff, ImagePlus, Loader2, MapPin, Pencil, Plus, Star, Trash2, Truck, Upload, Warehouse,
+  Camera, Check, ChevronLeft, ChevronRight, FileText, ImageOff, ImagePlus, Loader2, MapPin, Pencil, Plus, QrCode, Star, Trash2, Truck, Upload, Warehouse,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Seite } from "@/components/PageHeader";
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ArtikelDialog } from "@/components/stamm/ArtikelDialog";
+import { EtikettDialog } from "@/components/material/EtikettDialog";
 import { ArtikelLieferantDialog } from "@/components/material/ArtikelLieferantDialog";
 import {
   artikelDateiHochladen, artikelDateiLoeschen, artikelDateiSichtbar, lagerplatzSetzen, platzSchluessel, useArtikelBewegungen, useArtikelDateien,
@@ -46,6 +47,7 @@ export default function ArtikelDetail() {
   const neuLaden = useNeuLaden();
   const navigate = useNavigate();
   const [bearbeiten, setBearbeiten] = useState(false);
+  const [etikett, setEtikett] = useState(false);
 
   const { data: artikel, isLoading, error } = useQuery({
     queryKey: ["artikel", "eins", id],
@@ -118,6 +120,9 @@ export default function ArtikelDetail() {
               <ChevronRight className="h-5 w-5" />
             </Button>
           </div>
+          <Button variant="outline" className="h-11 px-3" onClick={() => setEtikett(true)} aria-label="QR-Etikett drucken" title="QR-Etikett drucken">
+            <QrCode className="h-4 w-4" /><span className="hidden sm:inline">QR-Etikett</span>
+          </Button>
           <Button variant="outline" className="h-11 px-3" onClick={() => setBearbeiten(true)} aria-label={istChef ? "Artikel bearbeiten" : "Artikel ansehen"}>
             <Pencil className="h-4 w-4" /><span className="hidden sm:inline">{istChef ? "Bearbeiten" : "Strichcodes"}</span>
           </Button>
@@ -162,6 +167,7 @@ export default function ArtikelDetail() {
         </div>
       </div>
 
+      <EtikettDialog open={etikett} onOpenChange={setEtikett} artikel={[a]} anzahlArtikel={1} />
       <ArtikelDialog open={bearbeiten} onOpenChange={setBearbeiten} artikel={a} onGeloescht={() => navigate("/artikel", { replace: true })} />
     </Seite>
   );
