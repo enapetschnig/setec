@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { AlertTriangle, Camera, CameraOff, Check, Flashlight, FlashlightOff, Loader2, ScanBarcode, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -144,6 +145,36 @@ export function ScanDialog({
   const tastenZeiten = useRef<number[]>([]);
   /** Mehrere Zeichen auf einmal ins Feld (Scanner, der den Text „einfügt“) */
   const aufEinmal = useRef(false);
+  const absendenTimer = useRef<number | null>(null);
+  /** Wann kam zuletzt eine Taste/Eingabe? Solange der Scanner tippt, springt der Fokus nie (sonst zerfällt der Code) */
+  const letzteTaste = useRef(0);
+  const ruhigFokus = useCallback((feld: () => HTMLInputElement | null, markieren = false) => {
+    const los = () => {
+      if (performance.now() - letzteTaste.current < 150) { window.setTimeout(los, 60); return; }
+      const el = feld();
+      if (!el) return;
+      el.focus();
+      if (markieren) el.select();
+    };
+    window.setTimeout(los, 0);
+  }, []);
+  // Scanner-Protokoll (nur Anzeige am Gerät, für die Fehlersuche an Handterminals): was kam wann an
+  const protokollZeilen = useRef<string[]>([]);
+  const [protokollAn, setProtokollAn] = useState(false);
+  const protokollAnRef = useRef(false);
+  protokollAnRef.current = protokollAn;
+  const [, setProtokollStand] = useState(0);
+  const protokollGruppe = useRef("");
+  /** `gruppe`: gleiche Gruppe wie die letzte Zeile → die Zeile ersetzen (Zeichen für Zeichen getippte Codes = 1 Zeile) */
+  const protokoll = useCallback((z: string, gruppe = "") => {
+    const t = new Date();
+    const zeit = `${t.toLocaleTimeString("de-AT")}.${String(t.getMilliseconds()).padStart(3, "0")}`;
+    const alt = gruppe && gruppe === protokollGruppe.current ? protokollZeilen.current.slice(0, -1) : protokollZeilen.current;
+    protokollGruppe.current = gruppe;
+    protokollZeilen.current = [...alt.slice(-39), `${zeit} ${z}`];
+    // Nie mitten im Ereignis neu zeichnen: ein Render zwischen DOM-Eingabe und onChange setzt das Feld zurück
+    if (protokollAnRef.current) window.setTimeout(() => setProtokollStand((n) => n + 1), 0);
+  }, []);
 
   const streamRef = useRef<MediaStream | null>(null);
   const laufRef = useRef(0);
@@ -178,6 +209,8 @@ export function ScanDialog({
     const code = roh.trim();
     if (!code || fertigRef.current) return;
     vibrieren(35);
+    protokoll(`CODE ${code}`);
+    const gemeldet = performance.now();
     const nr = ++meldungRef.current;
     setFrage(null);
     setTreffer((n) => n + 1);
@@ -202,7 +235,11 @@ export function ScanDialog({
           const rm = rueckmeldungLesen(a);
           setLetzte({ nr, code, laedt: false, rm });
           if (rm?.ton === "warnung") vibrieren([70, 60, 70]);
-          if (rm?.menge && mengeFragenRef.current) {
+          // Läuft schon der nächste Scan ins Code-Feld? Dann keine Frage (Fokus würde mitten im Code springen) —
+          // es zählt der Vorschlag
+          const laeuftSchon = !!eingabeRef.current?.value.trim() || letzteTaste.current > gemeldet;
+          protokoll(`Antwort ${rm?.text ?? "—"}${rm?.menge ? ` · Menge ${rm.menge.vorschlag} ${rm.menge.einheit}` : ""}${laeuftSchon ? " · nächster Scan läuft, keine Frage" : ""}`);
+          if (rm?.menge && mengeFragenRef.current && !laeuftSchon) {
             setFrage({ ...rm.menge, nr, text: rm.text });
             setMengeText(String(rm.menge.vorschlag).replace(".", ","));
           }
@@ -215,7 +252,7 @@ export function ScanDialog({
     } else {
       setLetzte({ nr, code, laedt: false, rm: null });
     }
-  }, []);
+  }, [protokoll]);
 
   /** Aus der Kamera: derselbe Code erst wieder, wenn er 1,5 s weg war. */
   const erkannt = useCallback((code: string) => {
@@ -424,68 +461,108 @@ export function ScanDialog({
     setZustand("aus");
   };
 
-  const eintippen = (e: FormEvent) => {
-    e.preventDefault();
-    const c = eingabe.trim();
+  const eintippen = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (absendenTimer.current) window.clearTimeout(absendenTimer.current);
+    const c = (eingabeRef.current?.value ?? eingabe).trim();
     if (!c) return;
     if (aufEinmal.current || vomScanner(tastenZeiten.current)) handscannerErkannt();
     tastenZeiten.current = [];
     aufEinmal.current = false;
     setEingabe("");
     melden(c);
-    if (dauerhaftRef.current) eingabeRef.current?.focus();
+    if (dauerhaftRef.current) ruhigFokus(() => eingabeRef.current);
   };
 
-  // Scanner-Gerät ohne Fokus im Feld (Kamera lief, Fokus im Dialog): schnelle Zeichen + Enter = Code
+  // Taste ohne Fokus in einem Feld (Kamera lief, Fokus auf einem Knopf, gerade nach „OK“/Esc): Zeichen gleich ins
+  // richtige Feld (Mengenfrage offen → Anzahl, sonst Code) und den Fokus dorthin — der Rest des Codes folgt von selbst.
+  // Früher: eigener Puffer → sprang der Fokus mitten im Scan, fehlte dem Code der Anfang („Code unbekannt“).
   useEffect(() => {
     if (!open) return;
-    let puffer = "";
-    let zeiten: number[] = [];
     const taste = (e: KeyboardEvent) => {
+      letzteTaste.current = performance.now();
       const ziel = e.target as HTMLElement | null;
       if (ziel?.closest("input, textarea, [contenteditable=true]")) return;
-      const jetzt = performance.now();
-      if (zeiten.length && jetzt - zeiten[zeiten.length - 1] > SCANNER_ABSTAND_MS * 3) { puffer = ""; zeiten = []; }
-      if (e.key === "Enter") {
-        if (puffer.length >= 4 && vomScanner(zeiten)) {
-          e.preventDefault();
-          const code = puffer;
-          puffer = ""; zeiten = [];
-          handscannerErkanntRef.current();
-          melden(code);
-          window.setTimeout(() => eingabeRef.current?.focus(), 0);
-        }
-        puffer = ""; zeiten = [];
-        return;
+      if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+      const feld = frageRef.current ? mengeRef.current : eingabeRef.current;
+      if (!feld) return;
+      e.preventDefault();
+      if (frageRef.current) {
+        // markierter Vorschlag wird ersetzt, wie beim Tippen ins Feld
+        flushSync(() => setMengeText(e.key));
+      } else {
+        const t = tastenZeiten.current;
+        if (t.length && letzteTaste.current - t[t.length - 1] > SCANNER_ABSTAND_MS * 3) tastenZeiten.current = [];
+        tastenZeiten.current.push(letzteTaste.current);
+        flushSync(() => setEingabe((v) => v + e.key));
       }
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        puffer += e.key;
-        zeiten.push(jetzt);
-      }
+      feld.focus();
+      const n = feld.value.length;
+      try { feld.setSelectionRange(n, n); } catch { /* egal */ }
     };
+    const eingabe = () => { letzteTaste.current = performance.now(); };
     window.addEventListener("keydown", taste, true);
-    return () => window.removeEventListener("keydown", taste, true);
-  }, [open, melden]);
-  const handscannerErkanntRef = useRef(handscannerErkannt);
-  handscannerErkanntRef.current = handscannerErkannt;
+    window.addEventListener("input", eingabe, true);
+    return () => {
+      window.removeEventListener("keydown", taste, true);
+      window.removeEventListener("input", eingabe, true);
+    };
+  }, [open]);
+  const frageRef = useRef<Frage | null>(null);
+  frageRef.current = frage;
+
+  // Protokoll: Tasten, Eingaben, Fokus — so sieht man am Gerät, was der Scanner wirklich schickt
+  useEffect(() => {
+    if (!open) return;
+    const ziel = (e: Event) => {
+      const el = e.target as HTMLElement | null;
+      return el?.id || el?.getAttribute?.("aria-label") || el?.tagName?.toLowerCase() || "?";
+    };
+    const taste = (e: KeyboardEvent) => {
+      if (e.key.length === 1) return; // einzelne Zeichen zeigt „Eingabe“
+      protokoll(`Taste ${e.key || "?"} (${e.keyCode}) → ${ziel(e)}`);
+    };
+    const eingabe = (e: Event) => {
+      const ie = e as InputEvent;
+      const el = e.target as HTMLInputElement;
+      const n = (ie.data ?? "").length;
+      protokoll(`Eingabe ${ie.inputType || "?"} ${n === 1 ? "Zeichen für Zeichen" : `+${n} auf einmal`} → ${ziel(e)} = „${String(el.value ?? "").slice(-24)}“`,
+        n === 1 ? `tippen ${ziel(e)}` : "");
+    };
+    const fokus = (e: FocusEvent) => protokoll(`Fokus → ${ziel(e)}`);
+    const sicht = () => protokoll(document.hidden ? "App im Hintergrund" : "App wieder vorn");
+    window.addEventListener("keydown", taste, true);
+    window.addEventListener("input", eingabe, true);
+    window.addEventListener("focusin", fokus, true);
+    document.addEventListener("visibilitychange", sicht);
+    protokoll(`Scanner offen · Gerät mit Scan-Taste: ${istHandscanner() ? "ja" : "nein"}`);
+    return () => {
+      window.removeEventListener("keydown", taste, true);
+      window.removeEventListener("input", eingabe, true);
+      window.removeEventListener("focusin", fokus, true);
+      document.removeEventListener("visibilitychange", sicht);
+      if (absendenTimer.current) window.clearTimeout(absendenTimer.current);
+    };
+  }, [open, protokoll]);
+
 
   // Mengenfrage offen → Feld fokussieren und Vorschlag markieren (Tippen ersetzt ihn)
   useEffect(() => {
     if (!frage) return;
-    const id = window.setTimeout(() => { mengeRef.current?.focus(); mengeRef.current?.select(); }, 0);
-    return () => window.clearTimeout(id);
-  }, [frage]);
+    ruhigFokus(() => mengeRef.current, true);
+  }, [frage, ruhigFokus]);
 
   const mengeFertig = () => {
     setFrage(null);
     // Mit Scanner-Gerät oder am PC gleich wieder ins Code-Feld; am Handy keine Tastatur über die Kamera
-    if (handscanner || !kameraAuto) window.setTimeout(() => eingabeRef.current?.focus(), 0);
+    if (handscanner || !kameraAuto) ruhigFokus(() => eingabeRef.current);
   };
 
-  const mengeBestaetigen = (e: FormEvent) => {
-    e.preventDefault();
+  const mengeBestaetigen = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (absendenTimer.current) window.clearTimeout(absendenTimer.current);
     if (!frage) return;
-    const s = mengeText.trim();
+    const s = (mengeRef.current?.value ?? mengeText).trim();
     if (!s) return mengeFertig();
     // Hat das Gerät schon den nächsten Code ins Mengenfeld getippt? Dann zählt der Vorschlag, und weiter mit dem Code
     if (!istMengeEingabe(s)) {
@@ -506,6 +583,26 @@ export function ScanDialog({
     mengeFragenRef.current = an;
     setMengeFragen(an);
     if (!an) setFrage(null);
+  };
+
+  // Manche Scanner schicken kein Enter hinter dem Code: kam ein Code „auf einmal“ oder in Scanner-Tempo und
+  // dann 350 ms nichts, gilt er als abgeschickt (ein Mensch tippt nie 6 Zeichen in 45-ms-Abständen)
+  const eintippenRef = useRef(eintippen);
+  eintippenRef.current = eintippen;
+  const mengeBestaetigenRef = useRef(mengeBestaetigen);
+  mengeBestaetigenRef.current = mengeBestaetigen;
+  const ohneEnterAbsenden = (feld: "code" | "menge", wert: string) => {
+    if (absendenTimer.current) window.clearTimeout(absendenTimer.current);
+    const v = wert.trim();
+    const scanner = feld === "code"
+      ? v.length >= 4 && (aufEinmal.current || (tastenZeiten.current.length >= 6 && vomScanner(tastenZeiten.current)))
+      : v.length >= 6 && !istMengeEingabe(v);
+    if (!scanner) return;
+    absendenTimer.current = window.setTimeout(() => {
+      protokoll(`kein Enter nach ${feld === "code" ? "Code" : "Code im Mengenfeld"} — abgeschickt`);
+      if (feld === "code") eintippenRef.current();
+      else mengeBestaetigenRef.current();
+    }, 350);
   };
 
   const zaehler = anzahl ?? treffer;
@@ -622,6 +719,19 @@ export function ScanDialog({
             </button>
           )}
 
+          {handscanner && zustand !== "laeuft" && (
+            <button type="button" onClick={() => setProtokollAn((a) => !a)} aria-pressed={protokollAn}
+              className="absolute bottom-3 left-3 z-10 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white">
+              {protokollAn ? "Protokoll aus" : "Scanner-Protokoll"}
+            </button>
+          )}
+          {protokollAn && (
+            <pre aria-label="Scanner-Protokoll"
+              className="absolute inset-0 overflow-auto whitespace-pre-wrap break-all bg-black/90 p-2 pb-12 font-mono text-[10px] leading-snug text-green-300">
+              {protokollZeilen.current.slice(-25).join("\n") || "Noch nichts — jetzt scannen."}
+            </pre>
+          )}
+
           {zustand === "laeuft" && (lichtMoeglich || zoomBereich) && (
             <div className="absolute bottom-3 right-3 flex gap-2">
               {zoomBereich && (
@@ -655,7 +765,7 @@ export function ScanDialog({
                   id="scan-menge"
                   ref={mengeRef}
                   value={mengeText}
-                  onChange={(e) => setMengeText(e.target.value)}
+                  onChange={(e) => { setMengeText(e.target.value); ohneEnterAbsenden("menge", e.target.value); }}
                   inputMode="decimal"
                   enterKeyHint="done"
                   autoComplete="off"
@@ -675,6 +785,7 @@ export function ScanDialog({
               onChange={(e) => {
                 if (e.target.value.length - eingabe.length >= 4) aufEinmal.current = true;
                 setEingabe(e.target.value);
+                ohneEnterAbsenden("code", e.target.value);
               }}
               onKeyDown={(e) => {
                 if (e.key.length !== 1) return;

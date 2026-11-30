@@ -150,3 +150,54 @@ test("Handy mit Kamera ohne Scanner-Gerät: keine Mengenfrage, außer man schalt
   await expect(page.getByLabel("Anzahl in Stk")).toBeVisible({ timeout: 20_000 });
   await ctx.close();
 });
+
+// Christoph 30.11. (F7): „Ein Artikel funktioniert, aber mehrere nicht.“ Abgedeckt: Scanner ohne Enter am Ende, der
+// nächste Scan kommt, bevor die Antwort zum vorigen da ist (Fokus darf nicht mitten im Code ins Mengenfeld springen),
+// fünf Codes hintereinander ohne Menge zu tippen; das Scanner-Protokoll zeigt, was ankam.
+test("Mehrere Artikel hintereinander: ohne Enter, schnell nacheinander, Protokoll", async ({ browser }) => {
+  const chef = await konto("chef");
+  const w = wort();
+  const a = await Promise.all([1, 2, 3].map((i) => artikel(`M-${w}-${i}`, `${w} Teil ${i}`, "Stk")));
+  const p = await testProjekt("Handscanner mehrere");
+  const { error } = await admin.from("lagerorte").insert({ name: `${LAUF} Regal M`, art: "lager" });
+  if (error) throw error;
+  const ctx = await browser.newContext({ ...HANDY });
+  const page = await ctx.newPage();
+  wache(page);
+  await anmelden(page, chef);
+  await page.evaluate(() => { localStorage.setItem("scanner-handscanner", "1"); localStorage.removeItem("scanner-menge-fragen"); });
+  await page.goto(`/scan?modus=ausfassung&projekt=${p.projektId}`);
+  await page.getByRole("button", { name: new RegExp(`${LAUF} Regal M`) }).click();
+  await page.getByRole("button", { name: "Scannen", exact: true }).click();
+  const dlg = page.getByRole("dialog");
+  await expect(page.getByLabel("Code eintippen")).toBeFocused();
+
+  // 1. Ohne Enter: Code kommt, nach kurzer Pause gilt er als abgeschickt → Mengenfrage
+  await page.keyboard.type(a[0].code, { delay: 5 });
+  await expect(dlg.getByLabel("Anzahl in Stk")).toBeFocused({ timeout: 20_000 });
+  await page.keyboard.type("2");
+  await page.keyboard.press("Enter");
+  await expect(dlg.getByText("jetzt 2 Stk in der Liste")).toBeVisible();
+  // 2. Nächster Code ohne Enter ins Mengenfeld → zählt als Code
+  await page.keyboard.type(a[1].code, { delay: 5 });
+  await expect(dlg.getByLabel("Anzahl in Stk")).toBeFocused({ timeout: 20_000 });
+  await expect(dlg.getByText(a[1].bezeichnung)).toBeVisible();
+  await page.keyboard.press("Escape");
+  // 3. Fünf Scans so schnell hintereinander, dass die Antwort zum vorigen noch unterwegs ist (mit Enter)
+  for (const x of [a[2], a[0], a[2], a[1], a[2]]) {
+    await page.keyboard.type(x.code, { delay: 1 });
+    await page.keyboard.press("Enter");
+  }
+  await page.waitForTimeout(2500);
+  await page.keyboard.press("Escape");
+  await expect(dlg.getByLabel("Anzahl in Stk")).toHaveCount(0);
+  // Protokoll zeigt die Codes
+  await dlg.getByRole("button", { name: "Scanner-Protokoll" }).click();
+  await expect(dlg.getByLabel("Scanner-Protokoll")).toContainText(`CODE ${a[2].code}`);
+  await dlg.getByRole("button", { name: "Protokoll aus" }).click();
+  await dlg.getByRole("button", { name: /Fertig/ }).click();
+  await expect(page.locator(`input[aria-label^="Menge ${a[0].bezeichnung}"]`)).toHaveValue("3");
+  await expect(page.locator(`input[aria-label^="Menge ${a[1].bezeichnung}"]`)).toHaveValue("2");
+  await expect(page.locator(`input[aria-label^="Menge ${a[2].bezeichnung}"]`)).toHaveValue("3");
+  await ctx.close();
+});
