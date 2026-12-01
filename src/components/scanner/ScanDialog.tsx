@@ -480,7 +480,8 @@ export function ScanDialog({
     if (absendenTimer.current) window.clearTimeout(absendenTimer.current);
     const c = (eingabeRef.current?.value ?? eingabe).trim();
     if (!c) return;
-    if (aufEinmal.current || vomScanner(tastenZeiten.current)) handscannerErkannt();
+    if (!eingefuegt.current && (aufEinmal.current || vomScanner(tastenZeiten.current))) handscannerErkannt();
+    eingefuegt.current = false;
     tastenZeiten.current = [];
     aufEinmal.current = false;
     setEingabe("");
@@ -803,13 +804,12 @@ export function ScanDialog({
               ref={eingabeRef}
               value={eingabe}
               onChange={(e) => {
-                // Eingefügt (Strg+V, lange drücken → Einfügen) ist kein Scanner-Gerät
-                if (e.target.value.length - eingabe.length >= 4 && !eingefuegt.current) aufEinmal.current = true;
-                eingefuegt.current = false;
+                if (e.target.value.length - eingabe.length >= 4) aufEinmal.current = true;
                 setEingabe(e.target.value);
                 ohneEnterAbsenden("code", e.target.value);
               }}
-              onPaste={() => { eingefuegt.current = true; aufEinmal.current = false; }}
+              // Eingefügt (Strg+V, lange drücken → Einfügen) wird abgeschickt, merkt aber kein Scanner-Gerät
+              onPaste={() => { eingefuegt.current = true; }}
               onKeyDown={(e) => {
                 if (e.key.length !== 1) return;
                 const jetzt = performance.now();
