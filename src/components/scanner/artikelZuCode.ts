@@ -20,12 +20,14 @@ export type CodeTreffer = {
  */
 export async function artikelZuCode(roh: string): Promise<CodeTreffer | null> {
   // Eigenes QR-Etikett der App (Adresse …/artikel/<id>). Wie bei der EAN nur
-  // aktive Artikel — stillgelegte sind nicht buchbar (die Artikelliste öffnet sie trotzdem)
+  // aktive Artikel — stillgelegte sind nicht buchbar (die Artikelliste öffnet sie trotzdem).
+  // Stillgelegt/gelöscht → weiter mit der Code-Suche: „Code unbekannt → zuordnen“ hat die
+  // Adresse vielleicht als Zusatzcode oder EAN eines anderen Artikels gespeichert.
   const eigen = artikelIdAusCode(roh);
   if (eigen) {
     const { data, error } = await supabase.from("artikel").select("id").eq("id", eigen).eq("aktiv", true).maybeSingle();
     if (error) throw error;
-    return data ? { artikel_id: data.id, menge: 1, code: roh.trim() } : null;
+    if (data) return { artikel_id: data.id, menge: 1, code: roh.trim() };
   }
   const varianten = codeVarianten(roh);
   if (!varianten.length) return null;

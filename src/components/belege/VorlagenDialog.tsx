@@ -29,7 +29,7 @@ export type VorlageWahl = { vorlage: Vorlage; positionen: EditorPosition[]; abwe
  * und Leistungskatalog; was abweicht, steht da, und der Chef entscheidet.
  */
 export function VorlagenDialog({
-  open, onOpenChange, ziel, stundensatz, knopfText, onWahl, onBearbeiten,
+  open, onOpenChange, ziel, stundensatz, knopfText, onWahl, onBearbeiten, onUmbenannt,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -41,6 +41,8 @@ export function VorlagenDialog({
   onWahl: (w: VorlageWahl) => void;
   /** Positionen und Texte der Vorlage im Editor ändern (nur auf der Angebotsliste — im offenen Angebot ginge Ungespeichertes verloren) */
   onBearbeiten?: (v: Vorlage) => void;
+  /** nach „Umbenennen / Kategorie“ — der Editor zieht den Namen der gerade bearbeiteten Vorlage nach */
+  onUmbenannt?: (id: string, name: string, kategorie: string) => void;
 }) {
   const qc = useQueryClient();
   const { firma } = useSitzung();
@@ -97,6 +99,7 @@ export function VorlagenDialog({
     setLaeuft(true);
     try {
       await vorlageUmbenennen(umbenennen.id, umbenennen.name, umbenennen.kategorie || null);
+      onUmbenannt?.(umbenennen.id, umbenennen.name.trim(), umbenennen.kategorie.trim());
       await neuLaden();
       setUmbenennen(null);
       toast.success("Vorlage umbenannt");

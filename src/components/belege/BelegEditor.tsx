@@ -441,6 +441,15 @@ export function BelegEditor({
   };
   const speichern = () => { if (!laeuft) void gesperrt(async () => { await speichernIntern(); }); };
 
+  /** Die gerade bearbeitete Vorlage über „Mehr → Aus Vorlage → ⋮ → Umbenennen“ geändert: Name/Kategorie
+   *  nachziehen (steht schon in der DB → auch die Basis), sonst schriebe Speichern den alten Namen zurück */
+  const vorlageUmbenannt = (id: string, name: string, kategorie: string) => {
+    if (!vorlageMeta || vorlageMeta.id !== id) return;
+    const meta = { id, name, kategorie };
+    setVorlageMeta(meta);
+    setVorlageMetaBasis(JSON.stringify(meta));
+  };
+
   /** Vorlage bearbeiten: Speichern ersetzt die Vorlage (Name, Kategorie, Betreff, Texte, Positionen) */
   const vorlageSichern = async (): Promise<boolean> => {
     if (!vorlageMeta) { toast.error("Die Vorlage ist noch nicht geladen."); return false; }
@@ -1504,7 +1513,8 @@ export function BelegEditor({
       <KatalogDialog open={dialog === "katalog"} onOpenChange={(o) => setDialog(o ? "katalog" : null)} ziel={titelName} onUebernehmen={katalogUebernehmen} />
       {istAngebot && (
         <>
-          <VorlagenDialog open={dialog === "vorlage"} onOpenChange={(o) => setDialog(o ? "vorlage" : null)} ziel={titelName} stundensatz={stundensatz} onWahl={vorlageUebernehmen} />
+          <VorlagenDialog open={dialog === "vorlage"} onOpenChange={(o) => setDialog(o ? "vorlage" : null)} ziel={titelName} stundensatz={stundensatz} onWahl={vorlageUebernehmen}
+            onUmbenannt={vorlageModus ? vorlageUmbenannt : undefined} />
           <VorlageSpeichernDialog open={dialog === "vorlageSpeichern"} onOpenChange={(o) => { setDialog(o ? "vorlageSpeichern" : null); if (!o) setRaumVorlage(null); }}
             kopf={kopf} positionen={raumPositionen ?? positionen} raum={raumPositionen ? raumPositionen[0].bezeichnung : null} />
         </>

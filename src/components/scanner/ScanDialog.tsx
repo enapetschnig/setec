@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { leserErstellen, type Leser } from "./leser";
 import { zahlLesen } from "@/lib/format";
 import {
-  handscannerMerken, istHandscanner, istMengeEingabe, mengeFragenGewaehlt, mengeFragenLesen, mengeFragenSetzen, SCANNER_ABSTAND_MS, vomScanner,
+  handscannerMerken, handscannerVergessen, istHandscanner, istMengeEingabe, mengeFragenGewaehlt, mengeFragenLesen, mengeFragenSetzen, SCANNER_ABSTAND_MS, vomScanner,
 } from "./handscanner";
 
 /**
@@ -145,6 +145,7 @@ export function ScanDialog({
   const tastenZeiten = useRef<number[]>([]);
   /** Mehrere Zeichen auf einmal ins Feld (Scanner, der den Text „einfügt“) */
   const aufEinmal = useRef(false);
+  const eingefuegt = useRef(false);
   const absendenTimer = useRef<number | null>(null);
   /** Wann kam zuletzt eine Taste/Eingabe? Solange der Scanner tippt, springt der Fokus nie (sonst zerfällt der Code) */
   const letzteTaste = useRef(0);
@@ -461,6 +462,19 @@ export function ScanDialog({
     setZustand("aus");
   };
 
+  /** Versehentlich als „Gerät mit Scan-Taste“ gemerkt (Knopf, eingefügter Code): zurück zum normalen Handy */
+  const handscannerZuruecksetzen = () => {
+    handscannerVergessen();
+    setHandscanner(false);
+    setProtokollAn(false);
+    if (!mengeFragenGewaehlt()) {
+      mengeFragenRef.current = false;
+      setMengeFragen(false);
+      setFrage(null);
+    }
+    void kameraStarten();
+  };
+
   const eintippen = (e?: FormEvent) => {
     e?.preventDefault();
     if (absendenTimer.current) window.clearTimeout(absendenTimer.current);
@@ -701,6 +715,12 @@ export function ScanDialog({
                     onClick={() => void kameraStarten()}>
                     <Camera className="h-4 w-4" /> Kamera einschalten
                   </Button>
+                  {handscanner && (
+                    <button type="button" onClick={handscannerZuruecksetzen}
+                      className="min-h-11 px-3 text-sm font-medium text-white/80 underline underline-offset-2">
+                      Kein Gerät mit Scan-Taste? Kamera wieder von selbst
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -783,10 +803,13 @@ export function ScanDialog({
               ref={eingabeRef}
               value={eingabe}
               onChange={(e) => {
-                if (e.target.value.length - eingabe.length >= 4) aufEinmal.current = true;
+                // Eingefügt (Strg+V, lange drücken → Einfügen) ist kein Scanner-Gerät
+                if (e.target.value.length - eingabe.length >= 4 && !eingefuegt.current) aufEinmal.current = true;
+                eingefuegt.current = false;
                 setEingabe(e.target.value);
                 ohneEnterAbsenden("code", e.target.value);
               }}
+              onPaste={() => { eingefuegt.current = true; aufEinmal.current = false; }}
               onKeyDown={(e) => {
                 if (e.key.length !== 1) return;
                 const jetzt = performance.now();
