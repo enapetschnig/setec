@@ -102,19 +102,25 @@ const PRAEFIX: Record<Ziel["art"], (id: string) => string> = {
  */
 export async function ablegen(
   eintraege: Ablage[],
-  { nurChef = false, verkleinern = true, beiFortschritt }: {
+  { nurChef = false, verkleinern = true, beiFortschritt, abgebrochen, gleichzeitig = 1 }: {
     nurChef?: boolean;
     /** aus: Original behalten (Archiv aus ZIP/Ordner — gescannte Pläne, Protokolle) */
     verkleinern?: boolean;
     beiFortschritt?: (fertig: number, gesamt: number) => void;
+    /** true → aufhören (die restlichen bleiben liegen, ein neuer Lauf überspringt die fertigen) */
+    abgebrochen?: () => boolean;
+    /** mehrere Dateien zugleich (großer Odoo-Export) */
+    gleichzeitig?: number;
   } = {},
 ): Promise<{ ok: number; fehler: string[]; schief: Ablage[] }> {
   let ok = 0;
+  let fertig = 0;
+  let naechste = 0;
   const fehler: string[] = [];
   const schief: Ablage[] = [];
-  for (let i = 0; i < eintraege.length; i++) {
-    const e = eintraege[i];
-    beiFortschritt?.(i, eintraege.length);
+  beiFortschritt?.(0, eintraege.length);
+
+  const eine = async (e: Ablage) => {
     try {
       const blob = await e.lesen();
       const typ = blob.type || mimeAusName(e.name);
@@ -144,7 +150,13 @@ export async function ablegen(
       schief.push(e);
       fehler.push(`${e.ordner ? `${e.ordner} / ` : ""}${e.name}: ${err instanceof Error ? err.message : (err as { message?: string })?.message ?? String(err)}`);
     }
-  }
-  beiFortschritt?.(eintraege.length, eintraege.length);
+    fertig++;
+    beiFortschritt?.(fertig, eintraege.length);
+  };
+
+  const arbeiter = async () => {
+    while (naechste < eintraege.length && !abgebrochen?.()) await eine(eintraege[naechste++]);
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(gleichzeitig, eintraege.length)) }, arbeiter));
   return { ok, fehler, schief };
 }

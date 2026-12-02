@@ -434,6 +434,9 @@ Migration `20261113113000_kontakte_anlagen_karte.sql`, Logik in `kontaktLogik.ts
   ganzer Ordner (PC) oder ZIP (`lib/zipLesen.ts`, liest je Eintrag nur seine Bytes) — je oberstem Ordner
   wählbar, wohin. „Verschieben …“ hängt um. Auf der Anlagen-Seite derselbe Zweig. Anlage gelöscht → Dateien
   zum Kunden; Kontakt mit Dateien nicht löschbar.
+  **Odoo-Export aller Kontakte**: Kontakte → „Odoo-Dokumente einlesen“ (Chef, PC) — ZIP(s) oder entpackter
+  Ordner, Vorschau mit Zuordnung je Kontakt-Ordner (eindeutig über Kundennummer/Name, sonst von Hand), PV-Projekt-
+  Ordner an die einzige Anlage, Projektname als Ordner; zweiter Lauf überspringt Vorhandenes (`odooImport.ts`).
 
 ### Einsätze am Handy (`components/einsatz/EinsatzBereich.tsx`)
 

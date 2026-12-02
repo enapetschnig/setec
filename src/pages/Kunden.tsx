@@ -1,6 +1,6 @@
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ChevronRight, List, Map as KarteIcon, Pencil, Plus, Search, SearchX, UserRound, Users } from "lucide-react";
+import { ChevronRight, FileArchive, List, Map as KarteIcon, Pencil, Plus, Search, SearchX, UserRound, Users } from "lucide-react";
 import { Seite } from "@/components/PageHeader";
 import { Leer, StatusPille } from "@/components/Bausteine";
 import { useIstPc } from "@/components/AppLayout";
@@ -9,6 +9,7 @@ import { KONTAKT_ART, kontaktArt, merkmale, type KontaktArt } from "@/components
 import { KundeDetail } from "@/components/stamm/KundeDetail";
 import { useKontaktPersonen } from "@/components/kontakte/KontaktPersonen";
 import { KundeDialog } from "@/components/stamm/KundeDialog";
+import { OdooImportDialog } from "@/components/dokumentenbaum/OdooImportDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useKunden, useProjekte, type ProjektMitKunde } from "@/hooks/useDaten";
@@ -42,6 +43,7 @@ const ART_FILTER: ArtFilter[] = ["alle", "kunde", "lieferant", "partner"];
  */
 export default function KundenSeite() {
   const { istChef } = useSitzung();
+  const [odooOffen, setOdooOffen] = useState(false);
   const pc = useIstPc();
   const [params, setParams] = useSearchParams();
   const gewaehltId = params.get("k");
@@ -251,11 +253,16 @@ export default function KundenSeite() {
         ? [anzahl.kunde && `${zahl(anzahl.kunde)} Kunden`, anzahl.lieferant && `${zahl(anzahl.lieferant)} Lieferanten`, anzahl.partner && `${zahl(anzahl.partner)} Partner`].filter(Boolean).join(" · ")
         : undefined}
       breit={pc || karte}
-      aktionen={
+      aktionen={<>
+        {istChef && (
+          <Button variant="outline" className="hidden h-11 px-3 lg:inline-flex" onClick={() => setOdooOffen(true)}>
+            <FileArchive className="h-4 w-4" /> Odoo-Dokumente einlesen
+          </Button>
+        )}
         <Button className="h-11 px-3" onClick={() => oeffnen(null)} aria-label={KONTAKT_ART[neuArt].neu}>
           <Plus className="h-4 w-4" /><span className="hidden sm:inline">{KONTAKT_ART[neuArt].neu}</span>
         </Button>
-      }
+      </>}
     >
       {karte ? (
         <div className="space-y-3">
@@ -280,6 +287,7 @@ export default function KundenSeite() {
         liste
       )}
       {dialogElement}
+      {istChef && <OdooImportDialog open={odooOffen} onOpenChange={setOdooOffen} />}
     </Seite>
   );
 }
