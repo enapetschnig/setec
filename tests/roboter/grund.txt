@@ -1,0 +1,5 @@
+tests/roboter/2026-11-20-grund-1-anmelden.spec.ts
+tests/roboter/2026-11-20-grund-2-rechte.spec.ts
+tests/roboter/2026-11-20-grund-4-regiebericht.spec.ts
+tests/roboter/2026-11-20-grund-5-rechnung.spec.ts
+tests/roboter/2026-11-20-grund-6-listen.spec.ts

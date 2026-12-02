@@ -427,6 +427,13 @@ Migration `20261113113000_kontakte_anlagen_karte.sql`, Logik in `kontaktLogik.ts
   (`personal_dokument_gelesen`).
 - Demo: `supabase/demo/04-personal.sql` (Aufgaben, interne Stunden, Dokument-Zeilen) und
   `personal-dokumente.mjs` (DEMO-PDFs), beide am Ende von `demo-zuruecksetzen.sh`.
+- **Dokumentenbaum im Kontakt** (`components/dokumentenbaum/`, Migration `20261202100000`, Wunsch SETEC
+  02.12.2026 „wie TAIFUN“): Karte „Dokumente & Fotos“ unter den Anlagen — Zweige „Kunde allgemein“, je Anlage,
+  je Projekt; dieselbe Tabelle `dateien` mit `kunde_id` bzw. `anlage_id` (Pfade `kunde/<id>/…`, `anlage/<id>/…`
+  im Bucket `projekt-dateien`), `ordner` (Unterordner, z. B. aus dem ZIP), `nur_chef`. „Ablegen“: Dateien,
+  ganzer Ordner (PC) oder ZIP (`lib/zipLesen.ts`, liest je Eintrag nur seine Bytes) — je oberstem Ordner
+  wählbar, wohin. „Verschieben …“ hängt um. Auf der Anlagen-Seite derselbe Zweig. Anlage gelöscht → Dateien
+  zum Kunden; Kontakt mit Dateien nicht löschbar.
 
 ### Einsätze am Handy (`components/einsatz/EinsatzBereich.tsx`)
 

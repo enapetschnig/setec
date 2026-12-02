@@ -1250,14 +1250,18 @@ export type Database = {
       }
       dateien: {
         Row: {
+          anlage_id: string | null
           art: string
           beschreibung: string | null
           created_at: string
           erstaufnahme_foto_id: string | null
           groesse: number | null
           id: string
+          kunde_id: string | null
           mime: string | null
           name: string
+          nur_chef: boolean
+          ordner: string | null
           pfad: string
           planung: boolean
           projekt_id: string | null
@@ -1265,14 +1269,18 @@ export type Database = {
           user_id: string | null
         }
         Insert: {
+          anlage_id?: string | null
           art?: string
           beschreibung?: string | null
           created_at?: string
           erstaufnahme_foto_id?: string | null
           groesse?: number | null
           id?: string
+          kunde_id?: string | null
           mime?: string | null
           name: string
+          nur_chef?: boolean
+          ordner?: string | null
           pfad: string
           planung?: boolean
           projekt_id?: string | null
@@ -1280,14 +1288,18 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
+          anlage_id?: string | null
           art?: string
           beschreibung?: string | null
           created_at?: string
           erstaufnahme_foto_id?: string | null
           groesse?: number | null
           id?: string
+          kunde_id?: string | null
           mime?: string | null
           name?: string
+          nur_chef?: boolean
+          ordner?: string | null
           pfad?: string
           planung?: boolean
           projekt_id?: string | null

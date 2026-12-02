@@ -11,6 +11,7 @@ import { belegStatus, type Kunde } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useKundeBelege } from "./stammDaten";
 import { KundeAnlagen } from "@/components/anlagen/KundeAnlagen";
+import { KundeDokumente } from "@/components/dokumentenbaum/KundeDokumente";
 import { KONTAKT_ART, kontaktArt } from "@/components/kontakte/kontaktLogik";
 import { useKreditor } from "@/components/kontakte/kontaktDaten";
 import { LieferantBelege } from "@/components/kontakte/LieferantBelege";
@@ -158,6 +159,8 @@ export function KundeDetail({
       </Karte>
 
       <KundeAnlagen kundeId={kunde.id} />
+
+      <KundeDokumente kundeId={kunde.id} kundeName={kunde.name} projekte={projekte} />
       </>)}
 
       {istChef && !lieferant && <KundeLieferscheine kundeId={kunde.id} />}

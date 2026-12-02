@@ -21,6 +21,7 @@ import { pdfTeilenOderLaden } from "@/lib/pdfBasis";
 import { anlagenEtikett } from "@/lib/pruefPdf";
 import { REGIE_STATUS } from "@/lib/types";
 import { mitPvDaten, PvDetails } from "@/components/kontakte/AnlagePv";
+import { AnlageDokumente } from "@/components/dokumentenbaum/KundeDokumente";
 
 const INTERVALL_TEXT = (m: number | null) =>
   !m ? "keine wiederkehrende Prüfung" : m % 12 === 0 ? (m === 12 ? "jährlich" : `alle ${m / 12} Jahre`) : `alle ${m} Monate`;
@@ -168,6 +169,8 @@ export default function AnlageDetail() {
         </Karte>
 
         {mitPvDaten(anlage) && <Karte titel="PV-Anlage"><PvDetails anlage={anlage} /></Karte>}
+
+        <AnlageDokumente anlageId={anlage.id} titel={anlage.bezeichnung} />
 
         <Karte titel="Prüfprotokolle" ohnePolster>
           {pruefungen.length === 0 ? (
