@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { istMuell, mimeAusName, zipLesen } from "./zipLesen";
+import { cp850, istMuell, mimeAusName, zipLesen } from "./zipLesen";
 import { nachOrdner, ordnerSauber, pfadeAufteilen } from "@/components/dokumentenbaum/baumLogik";
 
 describe("zipLesen (Odoo-Export, ohne alles in den Speicher)", () => {
@@ -25,6 +25,18 @@ describe("zipLesen (Odoo-Export, ohne alles in den Speicher)", () => {
     const ber = liste.find((e) => e.pfad.endsWith("Bericht.txt"))!;
     expect(ber.groesse).toBe(gross.length);
     expect((await ber.lesen()).length).toBe(gross.length);
+  });
+
+  it("Namen ohne UTF-8-Kennzeichen (Windows-Explorer, DOS-Codepage) behalten ihre Umlaute", async () => {
+    const zip = zipSync({ "MXller Johann/Typenschild.txt": strToU8("SN") });
+    // „X“ in Lokal- und Zentralkopf durch CP850-Byte 0x81 (ü) ersetzen; Kennzeichen 0x800 ist bei ASCII nicht gesetzt
+    const muster = strToU8("MXller");
+    for (let i = 0; i + muster.length <= zip.length; i++) {
+      if (muster.every((b, j) => zip[i + j] === b)) zip[i + 1] = 0x81;
+    }
+    const liste = await zipLesen(new Blob([zip]));
+    expect(liste.map((e) => e.pfad)).toEqual(["Müller Johann/Typenschild.txt"]);
+    expect(cp850(Uint8Array.from([0x84, 0x94, 0x81, 0x8e, 0x99, 0x9a, 0xe1]))).toBe("äöüÄÖÜß");
   });
 
   it("lehnt Nicht-ZIPs verständlich ab", async () => {

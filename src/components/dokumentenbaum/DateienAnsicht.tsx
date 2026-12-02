@@ -43,7 +43,8 @@ export function DateienAnsicht({ liste, ziele }: { liste: DateiMitPerson[]; ziel
 
   const darfAendern = (d: DateiMitPerson) => istChef || d.user_id === profil?.id;
   // Fotos aus Regieberichten/Erstaufnahmen gehören dorthin — nicht verschieben
-  const verschiebbar = (d: DateiMitPerson) => darfAendern(d) && !d.regiebericht_id && !d.erstaufnahme_foto_id;
+  const eigen = (d: DateiMitPerson) => !d.regiebericht_id && !d.erstaufnahme_foto_id;
+  const verschiebbar = (d: DateiMitPerson) => darfAendern(d) && eigen(d);
 
   const oeffnen = (d: DateiMitPerson, bilder: DateiMitPerson[]) => {
     const url = urls[d.pfad];
@@ -90,7 +91,8 @@ export function DateienAnsicht({ liste, ziele }: { liste: DateiMitPerson[]; ziel
         {verschiebbar(d) && (
           <DropdownMenuItem onClick={() => setVerschieben(d)}><FolderInput className="mr-2 h-4 w-4" /> Verschieben …</DropdownMenuItem>
         )}
-        {istChef && (
+        {/* nicht bei Regie-/Erstaufnahmefotos: fehlten sonst im Regie-PDF bzw. in der Erstaufnahme selbst */}
+        {istChef && eigen(d) && (
           <DropdownMenuItem onClick={() => nurChefSetzen(d, !d.nur_chef)}>
             {d.nur_chef ? <><LockOpen className="mr-2 h-4 w-4" /> Für alle sichtbar</> : <><Lock className="mr-2 h-4 w-4" /> Nur für den Chef</>}
           </DropdownMenuItem>

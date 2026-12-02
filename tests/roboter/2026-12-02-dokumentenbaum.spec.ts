@@ -4,14 +4,14 @@
 // Monteur, „Verschieben“ hängt um. Anlage gelöscht → Dateien bleiben beim Kunden; Kontakt mit Dateien → nicht löschbar.
 import { expect, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
-import { admin, als, anmelden, konto, LAUF, nurTestumgebung, testProjekt, wache } from "./grundtest-hilfe";
+import { admin, als, anmelden, handySeite, konto, LAUF, nurTestumgebung, testProjekt, wache } from "./grundtest-hilfe";
 
 nurTestumgebung();
 
 const PDF = strToU8("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
 const PNG = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
 
-test("Chef liest ein Odoo-ZIP in den Dokumentenbaum ein — Ordner zur Anlage, Rest zum Kunden, Monteur sieht „nur Chef“ nicht", async ({ page }) => {
+test("Chef liest ein Odoo-ZIP in den Dokumentenbaum ein — Ordner zur Anlage, Rest zum Kunden, Monteur sieht „nur Chef“ nicht", async ({ page, browser }) => {
   const chef = await konto("chef");
   const monteur = await konto("monteur");
   const p = await testProjekt("Dokbaum");
@@ -95,6 +95,33 @@ test("Chef liest ein Odoo-ZIP in den Dokumentenbaum ein — Ordner zur Anlage, R
     expect((await m.storage.from("projekt-dateien").download(abnahme.pfad)).data).not.toBeNull();
     // auch nicht über eine signierte Adresse
     expect((await m.storage.from("projekt-dateien").createSignedUrl(plan.pfad, 60)).data).toBeNull();
+
+    // Monteur am Handy: klappt den Kunden auf, sieht Abnahme, nicht den Plan, kein „Nur für den Chef“, legt ein Foto ab
+    const hp = await handySeite(browser);
+    const hw = wache(hp);
+    await anmelden(hp, monteur);
+    await hp.goto(`/kunden?k=${p.kundeId}`);
+    const hb = hp.getByRole("list", { name: "Dokumentenbaum" });
+    await expect(hb).toBeVisible({ timeout: 60_000 });
+    const kz = hb.locator(`[data-knoten="kunde:${p.kundeId}"]`);
+    await kz.locator("button[aria-expanded]").click();
+    await expect(kz).toContainText("Abnahme.pdf");
+    await expect(kz).not.toContainText("Plan.pdf");
+    await kz.getByRole("button", { name: "Abnahme.pdf: mehr" }).click();
+    await expect(hp.getByRole("menuitem", { name: "Herunterladen" })).toBeVisible();
+    await expect(hp.getByRole("menuitem", { name: "Nur für den Chef" })).toHaveCount(0);
+    await hp.keyboard.press("Escape");
+    await hp.getByRole("button", { name: "Bei Kunde allgemein ablegen" }).click();
+    const hd = hp.getByRole("dialog");
+    await hd.getByTestId("dateien-feld").setInputFiles({ name: "Zaehlerkasten.png", mimeType: "image/png", buffer: Buffer.from(PNG) });
+    await hd.getByRole("button", { name: "1 Datei ablegen" }).click();
+    await expect(hd).toBeHidden({ timeout: 30_000 });
+    await expect(kz).toContainText("1 Foto");
+    const { data: mz } = await admin.from("dateien").select("kunde_id, user_id, art, nur_chef").eq("name", "Zaehlerkasten.png").eq("kunde_id", p.kundeId).single();
+    expect(mz).toEqual({ kunde_id: p.kundeId, user_id: monteur.id, art: "foto", nur_chef: false });
+    expect(hw.abstuerze).toEqual([]);
+    expect(hw.abgelehnt).toEqual([]);
+    await hp.context().close();
 
     // Kontakt mit Dateien lässt sich nicht löschen; Anlage gelöscht → Dateien bleiben beim Kunden
     const { error: eK } = await admin.from("kunden").delete().eq("id", p.kundeId);

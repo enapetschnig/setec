@@ -106,7 +106,7 @@ export function HochladenDialog({
     });
     setFehler([]);
     setFortschritt({ fertig: 0, gesamt: auftrag.length });
-    const { ok, fehler: f, schief } = await ablegen(auftrag, { nurChef, beiFortschritt: (fertig, gesamt) => setFortschritt({ fertig, gesamt }) });
+    const { ok, fehler: f, schief } = await ablegen(auftrag, { nurChef, verkleinern: !quelle, beiFortschritt: (fertig, gesamt) => setFortschritt({ fertig, gesamt }) });
     setFortschritt(null);
     await neuLaden("dateien");
     if (f.length) {

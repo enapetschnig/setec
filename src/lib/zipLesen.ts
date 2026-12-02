@@ -23,11 +23,24 @@ async function bytes(datei: Blob, von: number, bis: number): Promise<Uint8Array>
   return new Uint8Array(await datei.slice(von, bis).arrayBuffer());
 }
 
-/** Namen: UTF-8, wenn das ZIP es sagt oder es gültiges UTF-8 ist; sonst alte DOS-Zeichen (CP437/Windows) */
+/**
+ * Alte ZIPs ohne UTF-8-Kennzeichen (Windows-Explorer, ältere Packer) schreiben
+ * Namen in der DOS-Codepage — bei uns CP850 (Umlaute gleich wie CP437).
+ * Browser kennen diese Codepage nicht (`TextDecoder("ibm437")` wirft).
+ */
+const CP850 =
+  "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0";
+
+export function cp850(b: Uint8Array): string {
+  let s = "";
+  for (const x of b) s += x < 0x80 ? String.fromCharCode(x) : CP850[x - 0x80];
+  return s;
+}
+
+/** Namen: UTF-8, wenn das ZIP es sagt oder es gültiges UTF-8 ist; sonst DOS-Codepage */
 function nameLesen(b: Uint8Array, utf8: boolean): string {
   if (!utf8) {
-    try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { /* weiter */ }
-    try { return new TextDecoder("ibm437").decode(b); } catch { return new TextDecoder("windows-1252").decode(b); }
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return cp850(b); }
   }
   return new TextDecoder("utf-8").decode(b);
 }

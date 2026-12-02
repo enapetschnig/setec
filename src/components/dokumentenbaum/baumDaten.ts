@@ -98,11 +98,16 @@ const PRAEFIX: Record<Ziel["art"], (id: string) => string> = {
 /**
  * Legt Dateien nacheinander ab (Speicher + Zeile). Ein Fehler stoppt die
  * anderen nicht. Fotos werden verkleinert wie auf der Baustelle (2400 px),
- * Dokumente bleiben im Original.
+ * Dokumente bleiben im Original, beim Archiv-Import (ZIP/Ordner) auch die Fotos.
  */
 export async function ablegen(
   eintraege: Ablage[],
-  { nurChef = false, beiFortschritt }: { nurChef?: boolean; beiFortschritt?: (fertig: number, gesamt: number) => void } = {},
+  { nurChef = false, verkleinern = true, beiFortschritt }: {
+    nurChef?: boolean;
+    /** aus: Original behalten (Archiv aus ZIP/Ordner — gescannte Pläne, Protokolle) */
+    verkleinern?: boolean;
+    beiFortschritt?: (fertig: number, gesamt: number) => void;
+  } = {},
 ): Promise<{ ok: number; fehler: string[]; schief: Ablage[] }> {
   let ok = 0;
   const fehler: string[] = [];
@@ -114,7 +119,7 @@ export async function ablegen(
       const blob = await e.lesen();
       const typ = blob.type || mimeAusName(e.name);
       const roh = new File([blob], e.name, { type: typ });
-      const datei = typ.startsWith("image/") ? await bildVerkleinern(roh) : roh;
+      const datei = verkleinern && typ.startsWith("image/") ? await bildVerkleinern(roh) : roh;
       const pfad = `${PRAEFIX[e.ziel.art](e.ziel.id)}/${crypto.randomUUID().slice(0, 8)}-${sichererDateiname(datei.name)}`;
       const { error: e1 } = await supabase.storage.from("projekt-dateien")
         .upload(pfad, datei, { contentType: datei.type || "application/octet-stream" });
