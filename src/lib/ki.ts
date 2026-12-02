@@ -67,3 +67,8 @@ export type KiBeleg = {
 /** Lieferschein oder Rechnung (Foto/PDF im Speicher) lesen */
 export const belegLesen = (bucket: "lieferscheine" | "eingangsrechnungen", pfad: string) =>
   ki<KiBeleg>({ aufgabe: "beleg_lesen", bucket, pfad });
+
+export type KiOrdnerWahl = { ordner: string; kunde_id: string | null; begruendung: string };
+/** Odoo-Import: Kontakt-Ordner → Kontakt aus den Kandidaten (nur Vorschlag, nur Chef) */
+export const ordnerZuordnen = (ordner: { ordner: string; kandidaten: string[] }[]) =>
+  ki<KiOrdnerWahl[]>({ aufgabe: "ordner_zuordnen", ordner });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importPlanen, kontaktIndex, klingtNachAnlage, namensWoerter, ordnerUnterKontakt } from "./odooImport";
+import { importPlanen, kiKandidaten, kontaktIndex, klingtNachAnlage, namensWoerter, ordnerUnterKontakt, zipOrdner } from "./odooImport";
 
 const kontakte = [
   { id: "k1", name: "Huber Johann", nummer: 1010, namen: null },
@@ -55,5 +55,30 @@ describe("Odoo-Export zuordnen — nur eindeutig, nie unscharf", () => {
     expect(klingtNachAnlage("Privatwohnung")).toBe(false);
     expect(klingtNachAnlage("Speicher")).toBe(true);
     expect(klingtNachAnlage("Badsanierung Partner")).toBe(false);
+  });
+});
+
+describe("Odoo-Import: ZIP je Kontakt, KI-Kandidaten", () => {
+  it("ZIP-Name als oberster Ordner: je Kontakt ein ZIP wird erkannt, Gesamt-Export eine Ebene tiefer", () => {
+    expect(zipOrdner("Huber Johann.zip")).toBe("Huber Johann");
+    expect(zipOrdner("export/Müller GmbH.ZIP")).toBe("Müller GmbH");
+    const jeKontakt = importPlanen([
+      `${zipOrdner("Huber Johann.zip")}/PV-Anlage 2023/WR.jpg`,
+      `${zipOrdner("Müller GmbH.zip")}/Angebot.pdf`,
+    ], kontakte, anlagen);
+    expect(jeKontakt.ebene).toBe(0);
+    expect(jeKontakt.gruppen.map((g) => g.kundeId)).toEqual(["k1", "k2"]);
+    const gesamt = importPlanen([`${zipOrdner("odoo_export.zip")}/Huber Johann/PV/WR.jpg`, `${zipOrdner("odoo_export.zip")}/Müller GmbH/x.pdf`], kontakte, anlagen);
+    expect(gesamt.ebene).toBe(1);
+    expect(gesamt.gruppen.every((g) => g.kundeId)).toBe(true);
+  });
+
+  it("KI bekommt nur Kontakte mit gemeinsamem Namenswort, nie Lieferanten, nie die ganze Liste", () => {
+    expect(kiKandidaten("Fam. Huber Hans Kapfenberg", kontakte)).toEqual(["k1"]);
+    expect(kiKandidaten("Maier Anni", kontakte).sort()).toEqual(["k3", "k4"]);
+    expect(kiKandidaten("Sonepar Lieferung", kontakte)).toEqual([]);
+    expect(kiKandidaten("GmbH PV Anlage", kontakte)).toEqual([]); // nur allgemeine Wörter
+    const viele = Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, name: `Maier ${i}x`, nummer: i, namen: null }));
+    expect(kiKandidaten("Maier", viele)).toHaveLength(12);
   });
 });

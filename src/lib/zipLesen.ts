@@ -11,6 +11,8 @@ export type ZipEintrag = {
   /** Pfad im ZIP mit „/“, z. B. „Kunde Huber/PV 2023/Wechselrichter.jpg“ */
   pfad: string;
   groesse: number;
+  /** Lässt sich nicht auspacken (Passwort, unbekanntes Packverfahren) — schon vor dem Einlesen bekannt */
+  problem?: string;
   /** Inhalt erst bei Bedarf lesen */
   lesen: () => Promise<Uint8Array>;
 };
@@ -115,6 +117,8 @@ export async function zipLesen(datei: Blob): Promise<ZipEintrag[]> {
     aus.push({
       pfad,
       groesse,
+      problem: verschluesselt ? "verschlüsselt (Passwort-ZIP)"
+        : methode !== 0 && methode !== 8 ? `Packverfahren ${methode === 9 ? "Deflate64" : methode} — bitte entpackt als Ordner wählen` : undefined,
       lesen: async () => {
         if (verschluesselt) throw new Error("verschlüsselt (Passwort-ZIP)");
         const kopf = new DataView((await bytes(datei, start, start + 30)).buffer);
@@ -122,6 +126,7 @@ export async function zipLesen(datei: Blob): Promise<ZipEintrag[]> {
         const daten = start + 30 + le16(kopf, 26) + le16(kopf, 28);
         const roh = await bytes(datei, daten, daten + k);
         if (methode === 0) return roh;
+        if (methode === 8 && k === 0) return new Uint8Array(0);
         if (methode === 8) return inflateSync(roh);
         throw new Error(`Packverfahren ${methode} wird nicht unterstützt`);
       },
@@ -140,6 +145,13 @@ export function mimeAusName(name: string): string {
     xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     dwg: "application/acad", dxf: "application/dxf", eml: "message/rfc822", msg: "application/vnd.ms-outlook",
     mp4: "video/mp4", mov: "video/quicktime", zip: "application/zip",
+    tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp", svg: "image/svg+xml",
+    m4v: "video/x-m4v", avi: "video/x-msvideo", "3gp": "video/3gpp", webm: "video/webm",
+    mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg", opus: "audio/ogg",
+    odt: "application/vnd.oasis.opendocument.text", ods: "application/vnd.oasis.opendocument.spreadsheet",
+    ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    rtf: "application/rtf", xml: "application/xml", json: "application/json", html: "text/html", htm: "text/html",
+    "7z": "application/x-7z-compressed", rar: "application/vnd.rar",
   };
   return t[e] ?? "application/octet-stream";
 }

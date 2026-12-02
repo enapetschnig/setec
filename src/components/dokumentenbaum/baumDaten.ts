@@ -127,16 +127,24 @@ export async function ablegen(
       const roh = new File([blob], e.name, { type: typ });
       const datei = verkleinern && typ.startsWith("image/") ? await bildVerkleinern(roh) : roh;
       const pfad = `${PRAEFIX[e.ziel.art](e.ziel.id)}/${crypto.randomUUID().slice(0, 8)}-${sichererDateiname(datei.name)}`;
-      const { error: e1 } = await supabase.storage.from("projekt-dateien")
-        .upload(pfad, datei, { contentType: datei.type || "application/octet-stream" });
-      if (e1) throw e1;
+      // Netz-Aussetzer bei großen Exporten: bis zu zweimal nachversuchen (nicht bei 4xx — Rechte, zu groß)
+      for (let versuch = 1; ; versuch++) {
+        const { error: e1 } = await supabase.storage.from("projekt-dateien")
+          .upload(pfad, datei, { contentType: datei.type || "application/octet-stream" });
+        if (!e1) break;
+        const status = Number((e1 as { statusCode?: string | number; status?: number }).statusCode ?? (e1 as { status?: number }).status);
+        if (versuch > 1 && status === 409) break; // der vorige Versuch kam doch an
+        if (versuch >= 3 || (status >= 400 && status < 500 && status !== 408 && status !== 429)) throw e1;
+        await new Promise((r) => setTimeout(r, 1500 * versuch));
+      }
       const { error: e2 } = await supabase.from("dateien").insert({
         ...zielSpalten(e.ziel),
         pfad,
         name: e.name,
         mime: datei.type || null,
         groesse: datei.size,
-        art: datei.type.startsWith("image/") ? "foto" : "dokument",
+        // TIFF/SVG zeigt kein Browser als Vorschaubild → als Dokument (öffnen/herunterladen)
+        art: /^image\/(jpeg|png|gif|webp|heic|heif|bmp)$/.test(datei.type) ? "foto" : "dokument",
         ordner: ordnerSauber(e.ordner),
         nur_chef: nurChef,
         planung: false,

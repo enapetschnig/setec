@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, FileArchive, FolderOpen, Loader2, Sun, User } from "lucide-react";
+import { ChevronDown, ChevronRight, FileArchive, FolderOpen, Loader2, Sparkles, Sun, User } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import FormularDialog from "@/components/FormularDialog";
 import { KundeWahl } from "@/components/KundeWahl";
@@ -11,14 +11,37 @@ import { useAnlagen } from "@/components/anlagen/anlagenDaten";
 import { useKunden, useNeuLaden } from "@/hooks/useDaten";
 import { alleZeilen } from "@/lib/abfrage";
 import { zahl } from "@/lib/format";
-import { istMuell, zipLesen } from "@/lib/zipLesen";
+import { istMuell, zipLesen, type ZipEintrag } from "@/lib/zipLesen";
+import { ordnerZuordnen } from "@/lib/ki";
 import { cn } from "@/lib/utils";
 import { ablegen, ordnerSauber, type Ablage } from "./baumDaten";
 import {
-  dateiName, dubletteSchluessel, importPlanen, klingtNachAnlage, ordnerUnterKontakt, type ImportGruppe, type ImportPlan,
+  dateiName, dubletteSchluessel, importPlanen, kiKandidaten, klingtNachAnlage, zipOrdner, ordnerUnterKontakt, type ImportGruppe, type ImportPlan,
 } from "./odooImport";
 
 type Eintrag = { pfad: string; groesse: number; lesen: () => Promise<Blob> };
+type Kaputt = { pfad: string; grund: string };
+
+/**
+ * ZIP samt ZIPs darin (Odoo: je Kontakt ein ZIP im großen ZIP) als eine Liste.
+ * Ein inneres ZIP wird zum Ordner mit seinem Namen; lässt es sich nicht lesen,
+ * kommt es als Datei mit. Einträge, die sich nicht auspacken lassen, gehen in `kaputt`.
+ */
+async function zipAufklappen(liste: ZipEintrag[], vorne: string, aus: Eintrag[], kaputt: Kaputt[], tiefe = 0): Promise<void> {
+  for (const e of liste) {
+    const pfad = vorne ? `${vorne}/${e.pfad}` : e.pfad;
+    if (e.problem) { kaputt.push({ pfad, grund: e.problem }); continue; }
+    if (tiefe < 3 && /\.zip$/i.test(e.pfad) && e.groesse < 2 * 1024 ** 3) {
+      try {
+        const innen = await zipLesen(new Blob([(await e.lesen()) as Uint8Array<ArrayBuffer>]));
+        const ordner = [...pfad.split("/").slice(0, -1), zipOrdner(pfad)].join("/");
+        await zipAufklappen(innen, ordner, aus, kaputt, tiefe + 1);
+        continue;
+      } catch { /* kein lesbares ZIP → als Datei behalten */ }
+    }
+    aus.push({ pfad, groesse: e.groesse, lesen: async () => new Blob([(await e.lesen()) as Uint8Array<ArrayBuffer>]) });
+  }
+}
 const mb = (b: number) => `${zahl(Math.max(0.1, Math.round(b / 1024 / 102.4) / 10))} MB`;
 
 /**
@@ -40,6 +63,9 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [lesen, setLesen] = useState(false);
   const [fortschritt, setFortschritt] = useState<{ fertig: number; gesamt: number } | null>(null);
   const [ergebnis, setErgebnis] = useState<{ ok: number; doppelt: number; fehler: string[]; abgebrochen: boolean } | null>(null);
+  const [schief, setSchief] = useState<Ablage[]>([]);
+  const [kaputt, setKaputt] = useState<Kaputt[]>([]);
+  const [kiLaeuft, setKiLaeuft] = useState(false);
   const stopp = useRef(false);
   const zipFeld = useRef<HTMLInputElement>(null);
   const ordnerFeld = useRef<HTMLInputElement>(null);
@@ -47,6 +73,7 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
   useEffect(() => {
     if (!open) return;
     setEintraege([]); setQuelle(""); setPlan(null); setAuf(new Set()); setWahl(new Set()); setNurChef(false); setFortschritt(null); setErgebnis(null);
+    setSchief([]); setKaputt([]);
   }, [open]);
 
   const kundeName = useMemo(() => new Map(kunden.map((k) => [k.id, k.name])), [kunden]);
@@ -56,10 +83,12 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
     return m;
   }, [anlagen]);
 
-  const planen = (liste: Eintrag[], name: string) => {
+  const planen = (liste: Eintrag[], name: string, nichtLesbar: Kaputt[] = []) => {
     setEintraege(liste);
     setQuelle(name);
     setErgebnis(null);
+    setSchief([]);
+    setKaputt(nichtLesbar);
     setPlan(importPlanen(liste.map((e) => e.pfad), kunden, anlagen));
   };
 
@@ -68,13 +97,14 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
     setLesen(true);
     try {
       const alle: Eintrag[] = [];
+      const nichtLesbar: Kaputt[] = [];
       for (const f of files) {
-        const liste = await zipLesen(f);
-        // mehrere ZIPs: je ZIP ein eigener oberster Ordner, damit die Ebenen gleich bleiben
-        liste.forEach((e) => alle.push({ pfad: files.length > 1 ? `${f.name}/${e.pfad}` : e.pfad, groesse: e.groesse, lesen: async () => new Blob([(await e.lesen()) as Uint8Array<ArrayBuffer>]) }));
+        // je ZIP sein Name als oberster Ordner („Huber Franz.zip“ → „Huber Franz“): ist es ein ZIP je
+        // Kontakt, findet die App ihn daran; beim Gesamt-Export liegen die Kontakte eine Ebene tiefer
+        await zipAufklappen(await zipLesen(f), zipOrdner(f.name), alle, nichtLesbar);
       }
       if (!alle.length) toast.error("Im ZIP sind keine Dateien.");
-      planen(alle, files.map((f) => f.name).join(", "));
+      planen(alle, files.map((f) => f.name).join(", "), nichtLesbar);
     } catch (e) {
       toast.error("ZIP nicht lesbar", { description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -82,10 +112,28 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
     }
   };
 
-  const ordnerGewaehlt = (files: File[]) => {
-    const liste = files.map((f) => ({ pfad: f.webkitRelativePath || f.name, groesse: f.size, lesen: async () => f as Blob }))
-      .filter((e) => !istMuell(e.pfad));
-    planen(liste, "Ordner");
+  const ordnerGewaehlt = async (files: File[]) => {
+    setLesen(true);
+    try {
+      const liste: Eintrag[] = [];
+      const nichtLesbar: Kaputt[] = [];
+      for (const f of files) {
+        const pfad = f.webkitRelativePath || f.name;
+        if (istMuell(pfad)) continue;
+        // ZIP im Ordner (je Kontakt ein ZIP) → ausgepackt als Ordner mit seinem Namen
+        if (/\.zip$/i.test(pfad)) {
+          try {
+            const innen = await zipLesen(f);
+            await zipAufklappen(innen, [...pfad.split("/").slice(0, -1), zipOrdner(pfad)].join("/"), liste, nichtLesbar, 1);
+            continue;
+          } catch { /* kein lesbares ZIP → als Datei */ }
+        }
+        liste.push({ pfad, groesse: f.size, lesen: async () => f as Blob });
+      }
+      planen(liste, "Ordner", nichtLesbar);
+    } finally {
+      setLesen(false);
+    }
   };
 
   const gruppeSetzen = (ordner: string, aendern: (g: ImportGruppe) => ImportGruppe) =>
@@ -95,10 +143,50 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
     const eigene = kundeId ? anlageJeKunde.get(kundeId) ?? [] : [];
     const anlageId = eigene.length === 1 ? eigene[0] : null;
     return {
-      ...alt, kundeId, grund: kundeId ? "von Hand" : alt.grund, anlageId,
+      ...alt, kundeId, grund: kundeId ? "von Hand" : alt.grund, anlageId, ki: kundeId ? null : alt.ki,
       projekte: alt.projekte.map((pr) => ({ ...pr, anAnlage: !!pr.name && !!anlageId && klingtNachAnlage(pr.name) })),
     };
   });
+
+  /** Nicht Zugeordnete: die KI wählt aus Kandidaten mit gemeinsamen Namenswörtern — nur Vorschlag */
+  const kiFragen = async () => {
+    if (!plan) return;
+    const fragen = plan.gruppen.filter((g) => !g.kundeId)
+      .map((g) => ({ ordner: g.ordner, kandidaten: kiKandidaten(g.ordner, kunden) }))
+      .filter((f) => f.kandidaten.length);
+    if (!fragen.length) { toast.info("Für die offenen Ordner gibt es keine Kontakte mit ähnlichem Namen."); return; }
+    setKiLaeuft(true);
+    const vorschlaege = new Map<string, { kundeId: string; begruendung: string }>();
+    let fehler = "";
+    const stuecke: typeof fragen[] = [];
+    for (let i = 0; i < fragen.length; i += 30) stuecke.push(fragen.slice(i, i + 30));
+    let naechstes = 0;
+    await Promise.all(Array.from({ length: Math.min(3, stuecke.length) }, async () => {
+      while (naechstes < stuecke.length) {
+        const stueck = stuecke[naechstes++];
+        try {
+          for (const w of await ordnerZuordnen(stueck)) if (w.kunde_id) vorschlaege.set(w.ordner, { kundeId: w.kunde_id, begruendung: w.begruendung });
+        } catch (e) { fehler = e instanceof Error ? e.message : String(e); }
+      }
+    }));
+    setKiLaeuft(false);
+    setPlan((p) => (p ? { ...p, gruppen: p.gruppen.map((g) => (!g.kundeId && vorschlaege.has(g.ordner) ? { ...g, ki: vorschlaege.get(g.ordner)! } : g)) } : p));
+    if (fehler) toast.error("KI teilweise nicht erreichbar", { description: fehler });
+    toast.success(`${zahl(vorschlaege.size)} von ${zahl(fragen.length)} Ordnern hat die KI einen Kontakt vorgeschlagen — bitte prüfen und übernehmen.`);
+  };
+  const kiUebernehmen = (gs: ImportGruppe[]) => {
+    const ids = new Map(gs.filter((g) => g.ki).map((g) => [g.ordner, g.ki!.kundeId]));
+    setPlan((p) => (p ? {
+      ...p, gruppen: p.gruppen.map((g) => {
+        const id = ids.get(g.ordner);
+        if (!id || g.kundeId) return g;
+        const eigene = anlageJeKunde.get(id) ?? [];
+        const anlageId = eigene.length === 1 ? eigene[0] : null;
+        return { ...g, kundeId: id, grund: `KI (${g.ki!.begruendung})`, ki: null, anlageId,
+          projekte: g.projekte.map((pr) => ({ ...pr, anAnlage: !!pr.name && !!anlageId && klingtNachAnlage(pr.name) })) };
+      }),
+    } : p));
+  };
 
   const zugeordnet = plan?.gruppen.filter((g) => g.kundeId) ?? [];
   const offen = plan?.gruppen.filter((g) => !g.kundeId) ?? [];
@@ -126,18 +214,25 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
         }
       }
     }
+    await laufen(auftrag, doppelt);
+  };
+
+  /** Hochladen; was schiefging, bleibt für „Fehlgeschlagene nochmal“ */
+  const laufen = async (auftrag: Ablage[], doppelt: number) => {
+    stopp.current = false;
     setFortschritt({ fertig: 0, gesamt: auftrag.length });
     const r = await ablegen(auftrag, {
-      nurChef, verkleinern: false, gleichzeitig: 4,
+      nurChef, verkleinern: false, gleichzeitig: 6,
       abgebrochen: () => stopp.current,
       beiFortschritt: (fertig, gesamt) => setFortschritt({ fertig, gesamt }),
     });
     setFortschritt(null);
-    setErgebnis({ ok: r.ok, doppelt, fehler: r.fehler, abgebrochen: stopp.current });
+    setSchief(r.schief);
+    setErgebnis((alt) => ({ ok: (alt?.ok ?? 0) + r.ok, doppelt: (alt?.doppelt ?? 0) + doppelt, fehler: r.fehler, abgebrochen: stopp.current }));
     await neuLaden("dateien");
   };
 
-  const laeuft = !!fortschritt || lesen;
+  const laeuft = !!fortschritt || lesen || kiLaeuft;
   const umschalten = (o: string) => setAuf((alt) => { const n = new Set(alt); if (n.has(o)) n.delete(o); else n.add(o); return n; });
 
   const zeile = (g: ImportGruppe) => {
@@ -165,6 +260,13 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
               </div>
             )}
         </div>
+        {!g.kundeId && g.ki && (
+          <div className="ml-6 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-sm" data-ki-vorschlag={g.ordner}>
+            <Sparkles className="h-4 w-4 shrink-0 text-primary" />
+            <span className="min-w-0 flex-1">KI-Vorschlag: <b>{kundeName.get(g.ki.kundeId) ?? "?"}</b> <span className="text-muted-foreground">· {g.ki.begruendung}</span></span>
+            <Button variant="outline" className="h-9" onClick={() => kiUebernehmen([g])}>Übernehmen</Button>
+          </div>
+        )}
         {offenZ && (
           <ul className="ml-6 divide-y rounded-md border text-sm">
             {g.projekte.map((pr) => (
@@ -195,6 +297,9 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
         {fortschritt
           ? <Button variant="outline" onClick={() => { stopp.current = true; }}>Anhalten</Button>
           : <Button variant="outline" onClick={() => onOpenChange(false)}>Schließen</Button>}
+        {ergebnis && schief.length > 0 && !fortschritt && (
+          <Button variant="outline" onClick={() => void laufen(schief, 0)}>{zahl(schief.length)} Fehlgeschlagene nochmal</Button>
+        )}
         <Button onClick={einlesen} disabled={laeuft || !zugeordnet.length || !!ergebnis} className="gap-2">
           {fortschritt && <Loader2 className="h-4 w-4 animate-spin" />}
           {fortschritt ? `${zahl(fortschritt.fertig)} von ${zahl(fortschritt.gesamt)} …` : `${zahl(dateienZahl(zugeordnet))} Dateien einlesen`}
@@ -211,7 +316,7 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
           <input ref={zipFeld} type="file" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden data-testid="odoo-zip"
             onChange={(e) => { void zipsGewaehlt([...(e.target.files ?? [])]); e.target.value = ""; }} />
           <input ref={ordnerFeld} type="file" multiple hidden {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
-            onChange={(e) => { ordnerGewaehlt([...(e.target.files ?? [])]); e.target.value = ""; }} />
+            onChange={(e) => { void ordnerGewaehlt([...(e.target.files ?? [])]); e.target.value = ""; }} />
         </div>
 
         {plan && (
@@ -222,7 +327,13 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
               {offen.length > 0 && <> · <span className="text-destructive">{zahl(offen.length)} nicht zugeordnet ({zahl(dateienZahl(offen))} Dateien) — unten wählen oder weglassen</span></>}
               {plan.ohneKontakt.length > 0 && <> · {zahl(plan.ohneKontakt.length)} Dateien außerhalb der Kontakt-Ordner bleiben weg</>}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">Projekt-Ordner mit PV/Anlage/Speicher im Namen gehen an die Anlage des Kunden (wenn er genau eine hat), alles andere zum Kunden. Fotos bleiben in Originalgröße.</p>
+            {kaputt.length > 0 && (
+              <details className="mt-1 text-xs text-destructive" data-testid="import-kaputt">
+                <summary className="cursor-pointer">{zahl(kaputt.length)} Dateien lassen sich aus dem ZIP nicht auspacken — ZIP am PC entpacken und „Entpackten Ordner wählen“</summary>
+                <ul className="mt-1 max-h-32 list-disc overflow-auto pl-5">{kaputt.slice(0, 200).map((k) => <li key={k.pfad}>{k.pfad}: {k.grund}</li>)}</ul>
+              </details>
+            )}
+            <p className="mt-1 text-xs text-muted-foreground">Alle Dateiarten (Fotos, PDF, Office, Pläne, Videos …), ohne Größengrenze, ZIPs im ZIP werden ausgepackt. Projekt-Ordner mit PV/Anlage/Speicher im Namen gehen an die Anlage des Kunden (wenn er genau eine hat), alles andere zum Kunden. Fotos bleiben in Originalgröße.</p>
           </div>
         )}
 
@@ -247,7 +358,18 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
 
         {offen.length > 0 && (
           <div className="space-y-2">
-            <p className="text-sm font-semibold">Nicht zugeordnet · {zahl(offen.length)}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="flex-1 text-sm font-semibold">Nicht zugeordnet · {zahl(offen.length)}</p>
+              {offen.some((g) => g.ki) && (
+                <Button variant="outline" className="h-10" onClick={() => kiUebernehmen(offen)} disabled={laeuft}>
+                  Alle {zahl(offen.filter((g) => g.ki).length)} KI-Vorschläge übernehmen
+                </Button>
+              )}
+              <Button variant="outline" className="h-10 gap-2" onClick={() => void kiFragen()} disabled={laeuft || !!ergebnis}>
+                {kiLaeuft ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Mit KI zuordnen
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Die KI schlägt nur vor (Schreibvarianten, vertauschte Namen, Ort im Ordner) — eingelesen wird ein Ordner erst nach „Übernehmen“.</p>
             <ul className="divide-y rounded-lg border">{offen.map(zeile)}</ul>
           </div>
         )}

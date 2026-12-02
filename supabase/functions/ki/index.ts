@@ -17,6 +17,14 @@
 //       wurde), nichts dazugeplant, Mengen wie gesagt. Alle freigeschalteten
 //       Mitarbeiter — der Monteur redet es auf der Baustelle rein.
 //
+//   { aufgabe: "ordner_zuordnen", ordner: [{ ordner: "Fam. Huber Hans PV", kandidaten: [kunde_id, …] }] }
+//     → Odoo-Import: für Kontakt-Ordner, die die App nicht eindeutig zuordnen
+//       konnte, wählt Claude aus den mitgeschickten Kandidaten (je ≤ 12, von der
+//       App nach gemeinsamen Namenswörtern vorausgewählt) den passenden Kontakt
+//       oder keinen. Die Kontakte liest die Funktion selbst (RLS), zurück kommen
+//       nur IDs aus den Kandidaten. Nur ein VORSCHLAG — die App übernimmt ihn
+//       erst nach Bestätigung. Nur der Chef.
+//
 // Secret: ANTHROPIC_API_KEY (supabase secrets set …)
 import Anthropic from "npm:@anthropic-ai/sdk@1.7.0";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
@@ -150,6 +158,56 @@ async function materialVorschlag(client: Anthropic, sb: SupabaseClient, text: st
   };
 }
 
+const ZUORDNUNG = {
+  type: "object",
+  additionalProperties: false,
+  required: ["wahl"],
+  properties: {
+    wahl: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["nr", "kunde_id", "begruendung"],
+        properties: {
+          nr: { type: "integer" },
+          kunde_id: { type: "string", description: "id aus den Kandidaten dieses Ordners, leer wenn keiner sicher passt" },
+          begruendung: { type: "string", description: "ganz kurz, z. B. „Vor- und Nachname gleich, Ort passt“" },
+        },
+      },
+    },
+  },
+};
+
+type OrdnerAnfrage = { ordner: string; kandidaten: string[] };
+
+async function ordnerZuordnen(client: Anthropic, sb: SupabaseClient, liste: OrdnerAnfrage[]) {
+  liste = liste.slice(0, 40).map((o) => ({ ordner: String(o.ordner ?? "").slice(0, 200), kandidaten: (o.kandidaten ?? []).map(String).slice(0, 12) }))
+    .filter((o) => o.ordner && o.kandidaten.length);
+  const ids = [...new Set(liste.flatMap((o) => o.kandidaten))];
+  if (!ids.length) return [];
+  const { data: kunden, error } = await sb.from("kunden").select("id, name, namen, nummer, strasse, plz, ort, art").in("id", ids);
+  if (error) throw new Error(error.message);
+  const k = new Map((kunden ?? []).filter((x) => x.art !== "lieferant").map((x) => [x.id, x]));
+  const text = liste.map((o, i) =>
+    `${i + 1}. Ordner „${o.ordner}“\n` + o.kandidaten.filter((id) => k.has(id)).map((id) => {
+      const x = k.get(id)!;
+      return `   - id ${id}: ${x.name}${x.namen?.length ? ` (auch: ${x.namen.join(", ")})` : ""} · K${x.nummer ?? "?"}${x.ort ? ` · ${[x.strasse, `${x.plz ?? ""} ${x.ort}`.trim()].filter(Boolean).join(", ")}` : ""}`;
+    }).join("\n")).join("\n");
+  const r = await strukturiert<{ wahl: { nr: number; kunde_id: string; begruendung: string }[] }>(client,
+    `Ein Elektrobetrieb übernimmt Fotos und Dokumente aus Odoo. Jeder Ordner gehört zu einem Kunden. ` +
+    `Wähle je Ordner den Kontakt aus SEINEN Kandidaten, der sicher gemeint ist — Schreibvarianten, Tippfehler, ` +
+    `Vorname/Nachname vertauscht, „Fam.“, Firmenzusatz, Ort oder Straße im Ordnernamen zählen. ` +
+    `Nur ein Nachname bei mehreren Kandidaten mit diesem Nachnamen, anderer Vorname oder Zweifel → kunde_id leer. ` +
+    `Lieber leer als falsch: ein falscher Kunde ist schlimmer als keiner.`,
+    [{ type: "text", text }], ZUORDNUNG, "low");
+  return liste.map((o, i) => {
+    const w = r.wahl.find((x) => x.nr === i + 1);
+    const ok = w?.kunde_id && o.kandidaten.includes(w.kunde_id) && k.has(w.kunde_id);
+    return { ordner: o.ordner, kunde_id: ok ? w!.kunde_id : null, begruendung: ok ? w!.begruendung : "" };
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: KOPF });
   try {
@@ -178,6 +236,11 @@ Deno.serve(async (req) => {
       const text = String(body.text ?? "").trim().slice(0, 1000);
       if (text.length < 3) return antwort({ fehler: verbraucht ? "Bitte sagen, welches Material verbaut wurde." : "Bitte kurz beschreiben, was gebaut wird." }, 400);
       return antwort({ daten: await materialVorschlag(client, sb, text, verbraucht) });
+    }
+    if (body.aufgabe === "ordner_zuordnen") {
+      const { data: chef } = await sb.rpc("ist_chef");
+      if (!chef) return antwort({ fehler: "Den Odoo-Import macht nur der Chef." }, 403);
+      return antwort({ daten: await ordnerZuordnen(client, sb, Array.isArray(body.ordner) ? body.ordner : []) });
     }
     return antwort({ fehler: "Unbekannte Aufgabe." }, 400);
   } catch (e) {

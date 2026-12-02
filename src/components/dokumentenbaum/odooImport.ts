@@ -61,7 +61,7 @@ const ordnerTeile = (pfad: string) => pfad.replace(/\\/g, "/").split("/").filter
 /** Auf welcher Ordner-Ebene liegen die Kontakte? Die mit den meisten Treffern (bei Gleichstand die obere) */
 export function kontaktEbene(pfade: string[], index: KontaktIndex): number {
   let beste = 0, besteZahl = -1;
-  for (let ebene = 0; ebene < 4; ebene++) {
+  for (let ebene = 0; ebene < 5; ebene++) {
     const namen = new Set(pfade.map((p) => ordnerTeile(p)[ebene]).filter((x): x is string => !!x));
     if (namen.size === 0) break;
     const zahl = [...namen].filter((n) => index.finden(n).id).length;
@@ -73,6 +73,32 @@ export function kontaktEbene(pfade: string[], index: KontaktIndex): number {
 const PV_WORT = /(^|[^a-z])pv([^a-z]|$)|photovoltaik|fotovoltaik|solar|anlage|kwp|speicher|wechselrichter|wallbox/i;
 export const klingtNachAnlage = (projekt: string) => PV_WORT.test(projekt);
 
+/** Häufige Wörter, die allein keinen Kontakt kennzeichnen */
+const ALLGEMEIN = new Set(["gmbh", "co", "kg", "og", "eu", "ag", "und", "u", "fam", "familie", "herr", "frau", "hr", "fr", "dr", "ing", "mag", "di", "bau", "elektro", "pv", "anlage", "projekt", "dokumente", "fotos", "export"]);
+
+/**
+ * Kandidaten für die KI (nur für nicht eindeutig zugeordnete Ordner): Kontakte,
+ * die mindestens ein kennzeichnendes Namenswort mit dem Ordner teilen, die mit
+ * den meisten gemeinsamen Wörtern zuerst. So geht nie die ganze Kontaktliste an
+ * die KI — und sie kann nur aus diesen wählen.
+ */
+export function kiKandidaten(ordner: string, kontakte: KontaktFuerImport[], max = 12): string[] {
+  const w = new Set(namensWoerter(ordner).filter((x) => x.length >= 3 && !ALLGEMEIN.has(x)));
+  if (!w.size) return [];
+  const treffer: { id: string; n: number }[] = [];
+  for (const k of kontakte) {
+    if (k.art === "lieferant") continue;
+    const eigene = new Set([k.name, ...(k.namen ?? [])].flatMap(namensWoerter));
+    let n = 0;
+    for (const x of w) if (eigene.has(x)) n++;
+    if (n) treffer.push({ id: k.id, n });
+  }
+  return treffer.sort((a, b) => b.n - a.n).slice(0, max).map((t) => t.id);
+}
+
+/** Name eines ZIPs als Ordner: „Huber Franz.zip“ → „Huber Franz“ (je Kontakt ein ZIP) */
+export const zipOrdner = (name: string) => name.replace(/\\/g, "/").split("/").pop()!.replace(/\.zip$/i, "").trim() || "ZIP";
+
 export type ImportProjekt = { name: string | null; anAnlage: boolean; dateien: number[] };
 export type ImportGruppe = {
   /** Name des Kontakt-Ordners im ZIP */
@@ -80,6 +106,8 @@ export type ImportGruppe = {
   kundeId: string | null;
   grund: string;
   anlageId: string | null;
+  /** Vorschlag der KI — zählt erst, wenn er übernommen ist (dann kundeId) */
+  ki?: { kundeId: string; begruendung: string } | null;
   projekte: ImportProjekt[];
 };
 
