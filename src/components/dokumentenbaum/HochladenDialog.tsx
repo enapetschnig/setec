@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { FileArchive, FileUp, FolderOpen, Loader2, X } from "lucide-react";
+import { Download, FileUp, FolderOpen, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,11 +10,11 @@ import FormularDialog from "@/components/FormularDialog";
 import { useNeuLaden } from "@/hooks/useDaten";
 import { useSitzung } from "@/hooks/useSitzung";
 import { zahl } from "@/lib/format";
-import { istMuell, zipLesen } from "@/lib/zipLesen";
+import { cn } from "@/lib/utils";
 import { ablegen, pfadeAufteilen, zielAus, type Ablage } from "./baumDaten";
 import type { ZielWahl } from "./DateienAnsicht";
+import { quelleAusAuswahl, quelleAusZiehen, ziehtDateien, type Eintrag, type Quelle } from "./ablageQuelle";
 
-type Eintrag = { pfad: string; groesse: number; lesen: () => Promise<Blob> };
 
 const mb = (b: number) => `${zahl(Math.max(0.1, Math.round(b / 1024 / 102.4) / 10))} MB`;
 
@@ -36,6 +36,8 @@ export function HochladenDialog({
   const neuLaden = useNeuLaden();
   const [eintraege, setEintraege] = useState<Eintrag[]>([]);
   const [quelle, setQuelle] = useState<string | null>(null);
+  const [archiv, setArchiv] = useState(false);
+  const [zieht, setZieht] = useState(false);
   const [ziel, setZiel] = useState(vorZiel);
   const [ordnerZiel, setOrdnerZiel] = useState<Record<string, string>>({});
   const [ordner, setOrdner] = useState("");
@@ -47,11 +49,10 @@ export function HochladenDialog({
   const [nochmal, setNochmal] = useState<Ablage[] | null>(null);
   const dateiFeld = useRef<HTMLInputElement>(null);
   const ordnerFeld = useRef<HTMLInputElement>(null);
-  const zipFeld = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    setEintraege([]); setQuelle(null); setZiel(vorZiel); setOrdnerZiel({}); setOrdner(""); setNurChef(false);
+    setEintraege([]); setQuelle(null); setArchiv(false); setZieht(false); setZiel(vorZiel); setOrdnerZiel({}); setOrdner(""); setNurChef(false);
     setFortschritt(null); setFehler([]); setNochmal(null);
   }, [open, vorZiel]);
 
@@ -64,29 +65,19 @@ export function HochladenDialog({
   }, [aufgeteilt]);
   const gesamtGroesse = eintraege.reduce((s, e) => s + e.groesse, 0);
 
-  const dateienGewaehlt = (liste: FileList | null, alsOrdner: boolean) => {
-    const files = [...(liste ?? [])];
-    const neu = files
-      .map((f) => ({ pfad: (alsOrdner && f.webkitRelativePath) || f.name, groesse: f.size, lesen: async () => f as Blob }))
-      .filter((e) => !istMuell(e.pfad));
-    setEintraege(neu);
-    setNochmal(null); setFehler([]);
-    setQuelle(alsOrdner ? "Ordner" : null);
-    setOrdnerZiel({});
-  };
-
-  const zipGewaehlt = async (f: File | undefined) => {
-    if (!f) return;
+  /** Dateien, Ordner, ZIP — gewählt oder hineingezogen; ZIPs werden immer ausgepackt */
+  const uebernehmen = async (holen: () => Promise<Quelle>) => {
     setLesen(true);
     try {
-      const liste = await zipLesen(f);
-      if (liste.length === 0) toast.error("Im ZIP sind keine Dateien.");
-      setEintraege(liste.map((e) => ({ pfad: e.pfad, groesse: e.groesse, lesen: async () => new Blob([(await e.lesen()) as Uint8Array<ArrayBuffer>]) })));
-      setQuelle(f.name);
+      const q = await holen();
+      if (q.eintraege.length === 0) toast.error("Nichts zum Ablegen", { description: "Leerer Ordner oder ZIP?" });
+      setEintraege(q.eintraege);
+      setQuelle(q.name);
+      setArchiv(q.archiv);
       setNochmal(null); setFehler([]);
       setOrdnerZiel({});
     } catch (e) {
-      toast.error("ZIP nicht lesbar", { description: e instanceof Error ? e.message : String(e) });
+      toast.error("Nicht lesbar", { description: e instanceof Error ? e.message : String(e) });
     } finally {
       setLesen(false);
     }
@@ -106,7 +97,7 @@ export function HochladenDialog({
     });
     setFehler([]);
     setFortschritt({ fertig: 0, gesamt: auftrag.length });
-    const { ok, fehler: f, schief } = await ablegen(auftrag, { nurChef, verkleinern: !quelle, beiFortschritt: (fertig, gesamt) => setFortschritt({ fertig, gesamt }) });
+    const { ok, fehler: f, schief } = await ablegen(auftrag, { nurChef, verkleinern: !archiv, beiFortschritt: (fertig, gesamt) => setFortschritt({ fertig, gesamt }) });
     setFortschritt(null);
     await neuLaden("dateien");
     if (f.length) {
@@ -141,23 +132,33 @@ export function HochladenDialog({
         </Button>
       </>}>
       <div className="space-y-5">
-        <div className="grid gap-2 sm:grid-cols-3">
-          <Button type="button" className="h-auto flex-col gap-1 py-4" onClick={() => dateiFeld.current?.click()} disabled={laedt}>
-            <FileUp className="h-6 w-6" /> Dateien wählen
-          </Button>
-          <Button type="button" variant="outline" className="hidden h-auto flex-col gap-1 py-4 sm:flex" onClick={() => ordnerFeld.current?.click()} disabled={laedt}>
-            <FolderOpen className="h-6 w-6" /> Ganzen Ordner
-          </Button>
-          <Button type="button" variant="outline" className="h-auto flex-col gap-1 py-4" onClick={() => zipFeld.current?.click()} disabled={laedt}>
-            {lesen ? <Loader2 className="h-6 w-6 animate-spin" /> : <FileArchive className="h-6 w-6" />} ZIP einlesen
-          </Button>
+        <div
+          onDragOver={(e) => { if (!ziehtDateien(e.dataTransfer)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setZieht(true); }}
+          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setZieht(false); }}
+          onDrop={(e) => {
+            if (!ziehtDateien(e.dataTransfer)) return;
+            e.preventDefault(); setZieht(false);
+            const dt = e.dataTransfer;
+            if (!laedt) void uebernehmen(() => quelleAusZiehen(dt));
+          }}
+          data-testid="ablage-flaeche"
+          className={cn("space-y-3 rounded-lg border-2 border-dashed p-3 transition-colors", zieht ? "border-primary bg-primary/10" : "border-border")}>
+          <p className="hidden items-center justify-center gap-2 py-2 text-sm text-muted-foreground sm:flex">
+            <Download className="h-4 w-4" /> Dateien, Ordner oder ZIP hierher ziehen — oder:
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Button type="button" className="h-auto flex-col gap-1 py-4" onClick={() => dateiFeld.current?.click()} disabled={laedt}>
+              {lesen ? <Loader2 className="h-6 w-6 animate-spin" /> : <FileUp className="h-6 w-6" />} Dateien oder ZIP wählen
+            </Button>
+            <Button type="button" variant="outline" className="hidden h-auto flex-col gap-1 py-4 sm:flex" onClick={() => ordnerFeld.current?.click()} disabled={laedt}>
+              <FolderOpen className="h-6 w-6" /> Ganzen Ordner
+            </Button>
+          </div>
           <input ref={dateiFeld} type="file" multiple hidden data-testid="dateien-feld"
-            onChange={(e) => { dateienGewaehlt(e.target.files, false); e.target.value = ""; }} />
+            onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; void uebernehmen(() => quelleAusAuswahl(f, false)); }} />
           <input ref={ordnerFeld} type="file" multiple hidden
             {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
-            onChange={(e) => { dateienGewaehlt(e.target.files, true); e.target.value = ""; }} />
-          <input ref={zipFeld} type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden data-testid="zip-feld"
-            onChange={(e) => { void zipGewaehlt(e.target.files?.[0]); e.target.value = ""; }} />
+            onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; void uebernehmen(() => quelleAusAuswahl(f, true)); }} />
         </div>
 
         {eintraege.length > 0 && (
@@ -165,7 +166,7 @@ export function HochladenDialog({
             <span className="min-w-0 flex-1 truncate">
               {quelle ? `${quelle}: ` : ""}{zahl(eintraege.length)} {eintraege.length === 1 ? "Datei" : "Dateien"} · {mb(gesamtGroesse)}
             </span>
-            <Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Auswahl leeren" onClick={() => { setEintraege([]); setQuelle(null); setNochmal(null); setFehler([]); }} disabled={laedt}>
+            <Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Auswahl leeren" onClick={() => { setEintraege([]); setQuelle(null); setArchiv(false); setNochmal(null); setFehler([]); }} disabled={laedt}>
               <X className="h-4 w-4" />
             </Button>
           </div>
@@ -178,7 +179,7 @@ export function HochladenDialog({
 
         {mitOrdnern ? (
           <div className="space-y-2">
-            <Label>Ordner im {quelle && quelle !== "Ordner" ? "ZIP" : "Ordner"} — bleiben als Unterordner erhalten</Label>
+            <Label>Ordner{quelle ? ` in „${quelle}“` : ""} — bleiben als Unterordner erhalten</Label>
             <ul className="divide-y rounded-lg border">
               {obereOrdner.map(([o, n]) => (
                 <li key={o} className="grid gap-2 p-3 sm:grid-cols-[1fr_minmax(0,18rem)] sm:items-center">

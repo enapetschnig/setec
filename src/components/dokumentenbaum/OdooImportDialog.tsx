@@ -306,9 +306,18 @@ export function OdooImportDialog({ open, onOpenChange }: { open: boolean; onOpen
         </Button>
       </>}>
       <div className="space-y-5">
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2 rounded-lg border-2 border-dashed p-2 sm:grid-cols-2"
+          // den ZIP-Export einfach hierher ziehen
+          onDragOver={(e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
+          onDrop={(e) => {
+            if (![...e.dataTransfer.types].includes("Files")) return;
+            e.preventDefault();
+            const zips = [...e.dataTransfer.files].filter((f) => /\.zip$/i.test(f.name));
+            if (!zips.length) { toast.error("Bitte den ZIP-Export hierher ziehen", { description: "Einen entpackten Ordner über „Entpackten Ordner wählen“." }); return; }
+            if (!laeuft) void zipsGewaehlt(zips);
+          }}>
           <Button type="button" className="h-auto flex-col gap-1 py-4" onClick={() => zipFeld.current?.click()} disabled={laeuft}>
-            {lesen ? <Loader2 className="h-6 w-6 animate-spin" /> : <FileArchive className="h-6 w-6" />} ZIP-Export wählen (auch mehrere)
+            {lesen ? <Loader2 className="h-6 w-6 animate-spin" /> : <FileArchive className="h-6 w-6" />} ZIP-Export wählen oder hierher ziehen
           </Button>
           <Button type="button" variant="outline" className="hidden h-auto flex-col gap-1 py-4 sm:flex" onClick={() => ordnerFeld.current?.click()} disabled={laeuft}>
             <FolderOpen className="h-6 w-6" /> Entpackten Ordner wählen

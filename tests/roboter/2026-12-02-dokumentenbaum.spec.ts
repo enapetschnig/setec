@@ -37,7 +37,7 @@ test("Chef liest ein Odoo-ZIP in den Dokumentenbaum ein — Ordner zur Anlage, R
       "Odoo Export/Müller/Badsanierung/Plan.pdf": PDF,
       "__MACOSX/Odoo Export/._Plan.pdf": strToU8("x"),
     });
-    await dialog.getByTestId("zip-feld").setInputFiles({ name: "odoo.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
+    await dialog.getByTestId("dateien-feld").setInputFiles({ name: "odoo.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
     await expect(dialog.getByText("odoo.zip: 3 Dateien")).toBeVisible();
     await dialog.getByRole("combobox", { name: "Ordner PV 2023 ablegen bei" }).click();
     await page.getByRole("option", { name: new RegExp(`PV Anlage 16 kWp`) }).click();

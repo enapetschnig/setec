@@ -1,6 +1,7 @@
-import { useMemo, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type DragEvent } from "react";
+import { toast } from "sonner";
 import { Link } from "react-router-dom";
-import { ChevronDown, ChevronRight, ExternalLink, FolderKanban, Plus, Sun, User, Zap } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, ExternalLink, FolderKanban, Plus, Sun, User, Zap } from "lucide-react";
 import { Karte } from "@/components/Bausteine";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -11,6 +12,8 @@ import type { DateiMitPerson } from "@/components/projekt/FotosTab";
 import { useAnlageDateien, useKundeDateien, zielSchluessel, zielVon, type Ziel } from "./baumDaten";
 import { DateienAnsicht, type ZielWahl } from "./DateienAnsicht";
 import { HochladenDialog } from "./HochladenDialog";
+import { quelleAusZiehen, ziehtDateien } from "./ablageQuelle";
+import { useDirektAblegen } from "./direktAblegen";
 
 type Knoten = { ziel: Ziel; titel: string; unter?: string; icon: ComponentType<{ className?: string }>; link?: string; ebene: 0 | 1 };
 
@@ -25,6 +28,7 @@ export function KundeDokumente({ kundeId, kundeName, projekte }: { kundeId: stri
   const { data: dateien = [], isLoading } = useKundeDateien(kundeId, anlagen.map((a) => a.id), projekte.map((p) => p.id));
   const [offen, setOffen] = useState<Set<string>>(new Set());
   const [hochladen, setHochladen] = useState<string | null>(null);
+  const zielen = useZielen();
 
   const knoten: Knoten[] = [
     { ziel: { art: "kunde", id: kundeId }, titel: "Kunde allgemein", unter: kundeName, icon: User, ebene: 0 },
@@ -57,11 +61,15 @@ export function KundeDokumente({ kundeId, kundeName, projekte }: { kundeId: stri
   });
 
   return (
+    <div {...zielen.bereich}>
     <Karte
       titel={`Dokumente & Fotos${dateien.length ? ` · ${zahl(dateien.length)}` : ""}`}
       aktion={<Button variant="outline" className="h-10 gap-1.5" onClick={() => setHochladen(zielSchluessel({ art: "kunde", id: kundeId }))}><Plus className="h-4 w-4" /> Ablegen</Button>}
       ohnePolster
     >
+      <p className="hidden border-t px-4 py-2 text-xs text-muted-foreground lg:block">
+        {zielen.zieht ? "Auf Kunde, Anlage oder Projekt loslassen — dort wird abgelegt." : "Dateien, Ordner oder ZIP einfach auf Kunde, Anlage oder Projekt ziehen."}
+      </p>
       <ul className="border-t" aria-label="Dokumentenbaum">
         {knoten.map((k) => {
           const s = zielSchluessel(k.ziel);
@@ -70,14 +78,21 @@ export function KundeDokumente({ kundeId, kundeName, projekte }: { kundeId: stri
           const fotos = liste.filter((d) => d.art === "foto").length;
           const Icon = k.icon;
           return (
-            <li key={s} className={cn("border-b last:border-b-0", k.ebene === 1 && "bg-muted/20")} data-knoten={s}>
+            <li key={s} data-knoten={s}
+              className={cn("border-b last:border-b-0", k.ebene === 1 && "bg-muted/20",
+                zielen.zieht && "outline-dashed outline-1 -outline-offset-4 outline-primary/40",
+                zielen.ueber === s && "bg-primary/10 outline-2 outline-primary")}
+              {...zielen.knoten(s, k.ziel, k.ebene === 0 ? `Kunde allgemein` : k.titel)}>
               <div className={cn("flex items-center gap-1 pr-2", k.ebene === 1 ? "pl-6 lg:pl-8" : "pl-2 lg:pl-3")}>
                 <button type="button" onClick={() => umschalten(s)} aria-expanded={auf}
                   className="flex min-h-14 min-w-0 flex-1 items-center gap-2.5 px-2 py-2 text-left hover:bg-muted/50">
                   {auf ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
                   <Icon className="h-5 w-5 shrink-0 text-primary" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{k.titel}</span>
+                    <span className="flex items-center gap-1.5 truncate text-sm font-medium">
+                      {k.titel}
+                      {zielen.ueber === s && <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary"><Download className="h-3.5 w-3.5" /> hier ablegen</span>}
+                    </span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {[k.ebene === 1 ? k.unter : null,
                         isLoading ? "lädt …" : liste.length === 0 ? "leer" : `${zahl(liste.length - fotos)} ${liste.length - fotos === 1 ? "Dokument" : "Dokumente"} · ${zahl(fotos)} ${fotos === 1 ? "Foto" : "Fotos"}`,
@@ -107,7 +122,56 @@ export function KundeDokumente({ kundeId, kundeName, projekte }: { kundeId: stri
       </ul>
       <HochladenDialog open={!!hochladen} onOpenChange={(o) => !o && setHochladen(null)} ziele={ziele} vorZiel={hochladen ?? ""} />
     </Karte>
+    </div>
   );
+}
+
+/**
+ * Hineinziehen (PC): `bereich` merkt, dass Dateien über der Karte schweben (alle Ziele werden markiert),
+ * `knoten(…)` macht eine Zeile zum Ziel — Loslassen legt dort sofort ab.
+ */
+function useZielen() {
+  const { direktAblegen } = useDirektAblegen();
+  const [zieht, setZieht] = useState(false);
+  const [ueber, setUeber] = useState<string | null>(null);
+  const tiefe = useRef(0);
+  const ende = () => { tiefe.current = 0; setZieht(false); setUeber(null); };
+  // Daneben losgelassen: der Browser würde die Datei öffnen und die App verlassen — auf dieser Seite nie
+  useEffect(() => {
+    const halt = (e: globalThis.DragEvent) => { if (ziehtDateien(e.dataTransfer)) { e.preventDefault(); if (e.type === "drop") ende(); } };
+    window.addEventListener("dragover", halt);
+    window.addEventListener("drop", halt);
+    return () => { window.removeEventListener("dragover", halt); window.removeEventListener("drop", halt); };
+  }, []);
+  const bereich = {
+    onDragEnter: (e: DragEvent) => { if (!ziehtDateien(e.dataTransfer)) return; tiefe.current++; setZieht(true); },
+    onDragLeave: (e: DragEvent) => { if (!ziehtDateien(e.dataTransfer)) return; if (--tiefe.current <= 0) ende(); },
+    // außerhalb einer Zeile losgelassen: nicht vom Browser öffnen lassen
+    onDragOver: (e: DragEvent) => { if (ziehtDateien(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "none"; } },
+    onDrop: (e: DragEvent) => { if (ziehtDateien(e.dataTransfer)) { e.preventDefault(); ende(); } },
+  };
+  const knoten = (s: string, ziel: Ziel, wohin: string) => ({
+    onDragOver: (e: DragEvent) => {
+      if (!ziehtDateien(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      if (ueber !== s) setUeber(s);
+    },
+    onDrop: async (e: DragEvent) => {
+      if (!ziehtDateien(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      ende();
+      try {
+        const quelle = await quelleAusZiehen(e.dataTransfer);
+        await direktAblegen(quelle, ziel, wohin);
+      } catch (err) {
+        toast.error("Nicht abgelegt", { description: err instanceof Error ? err.message : String(err) });
+      }
+    },
+  });
+  return { zieht, ueber, bereich, knoten };
 }
 
 /** Dokumente & Fotos an einer Anlage (Anlagen-Seite) — derselbe Zweig wie im Kontakt */
@@ -116,15 +180,21 @@ export function AnlageDokumente({ anlageId, titel }: { anlageId: string; titel: 
   const [hochladen, setHochladen] = useState(false);
   const schluessel = zielSchluessel({ art: "anlage", id: anlageId });
   const ziele: ZielWahl[] = [{ schluessel, text: titel }];
+  const zielen = useZielen();
+  const ziel: Ziel = { art: "anlage", id: anlageId };
+  const k = zielen.knoten(schluessel, ziel, titel);
   return (
+    <div {...zielen.bereich} onDragOver={k.onDragOver} onDrop={k.onDrop} data-knoten={schluessel}
+      className={cn("rounded-lg", zielen.zieht && "outline-dashed outline-2 outline-offset-2 outline-primary")}>
     <Karte
       titel={`Dokumente & Fotos${liste.length ? ` · ${zahl(liste.length)}` : ""}`}
       aktion={<Button variant="outline" className="h-10 gap-1.5" onClick={() => setHochladen(true)}><Plus className="h-4 w-4" /> Ablegen</Button>}
     >
       {isLoading ? <p className="text-sm text-muted-foreground">Lädt …</p>
-        : liste.length === 0 ? <p className="text-sm text-muted-foreground">Noch nichts abgelegt — Fotos vom Wechselrichter, Typenschild, Pläne, Abnahme …</p>
+        : liste.length === 0 ? <p className="text-sm text-muted-foreground">Noch nichts abgelegt — Fotos vom Wechselrichter, Typenschild, Pläne, Abnahme … <span className="hidden lg:inline">Einfach hierher ziehen.</span></p>
         : <DateienAnsicht liste={liste} ziele={ziele} />}
       <HochladenDialog open={hochladen} onOpenChange={setHochladen} ziele={ziele} vorZiel={schluessel} />
     </Karte>
+    </div>
   );
 }
