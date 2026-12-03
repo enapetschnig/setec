@@ -11,6 +11,9 @@ test("PC: Raum als Vorlage speichern und in ein anderes Angebot einfügen", asyn
   const chef = await konto("chef");
   const p = await testProjekt("Raum Vorlage");
   const RAUM = `${LAUF} Verteilerumbau`;
+  // Freie Positionen mit LAUF-Kürzel: „FI Schalter“ allein trifft mit Echtdaten echte Artikel, Enter nähme den ersten
+  const FI = `${LAUF}R FI Schalter`;
+  const ZV = `${LAUF}R Zählerverteiler`;
   await page.setViewportSize({ width: 1440, height: 900 });
   wache(page);
   await anmelden(page, chef);
@@ -30,10 +33,10 @@ test("PC: Raum als Vorlage speichern und in ein anderes Angebot einfügen", asyn
     await eingabe.press("Enter");
     await expect(eingabe).toHaveValue("");
     await expect(page.getByLabel("Titel 2", { exact: true })).toHaveValue(RAUM);
-    await eingabe.fill("2 FI Schalter");
+    await eingabe.fill(`2 ${FI}`);
     await eingabe.press("Enter");
     await expect(eingabe).toHaveValue("");
-    await eingabe.fill("1 Zählerverteiler");
+    await eingabe.fill(`1 ${ZV}`);
     await eingabe.press("Enter");
     await expect(eingabe).toHaveValue("");
     await expect(page.getByLabel("Bezeichnung 2.2", { exact: true })).toBeVisible();
@@ -50,7 +53,7 @@ test("PC: Raum als Vorlage speichern und in ein anderes Angebot einfügen", asyn
 
     const { data: v } = await admin.from("angebot_vorlagen").select("betreff, einleitung, positionen").eq("name", RAUM).single();
     const pos = v!.positionen as { art: string; bezeichnung: string }[];
-    expect(pos.map((x) => x.bezeichnung)).toEqual([RAUM, "FI Schalter", "Zählerverteiler"]);
+    expect(pos.map((x) => x.bezeichnung)).toEqual([RAUM, FI, ZV]);
     expect(v!.betreff).toBeNull();
     expect(v!.einleitung).toBeNull();
 
@@ -64,8 +67,8 @@ test("PC: Raum als Vorlage speichern und in ein anderes Angebot einfügen", asyn
     await page.getByRole("button", { name: new RegExp(RAUM) }).first().click();
     await page.getByRole("button", { name: /einfügen$/i }).click();
     await expect(page.getByLabel("Titel 1", { exact: true })).toHaveValue(RAUM);
-    await expect(page.getByLabel("Bezeichnung 1.1", { exact: true })).toHaveValue("FI Schalter");
-    await expect(page.getByLabel("Bezeichnung 1.2", { exact: true })).toHaveValue("Zählerverteiler");
+    await expect(page.getByLabel("Bezeichnung 1.1", { exact: true })).toHaveValue(FI);
+    await expect(page.getByLabel("Bezeichnung 1.2", { exact: true })).toHaveValue(ZV);
     await expect(page.getByLabel("Betreff")).toHaveValue(betreffVorher);
     if (process.env.BILD) await page.screenshot({ path: "test-results/raum-vorlage.png" });
   } finally {

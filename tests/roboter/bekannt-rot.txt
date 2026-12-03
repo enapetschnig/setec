@@ -1,1 +1,2 @@
-# Schon vor einer Änderung rote Tests, je Zeile „datei  # Grund“ — derzeit keine (21.11.2026: alle 8 *.spec.ts grün, einzeln und mit --workers=4).
+# Schon vor einer Änderung rote Tests, je Zeile „datei  # Grund“ (Nachtprüfung 03.12.2026: alle 30 *.spec.ts grün mit Echtdaten, --workers=4).
+2026-11-18-geld-listen-uebergabe.mjs  # zählt absolut (Startseite, Filterzahlen, Summen, Kanzlei) — nur auf frischer Testumgebung ohne `daten` grün; mit Echtdaten ~27 rot, nach anderen Eingang-Tests 3 rot (deren Eingangsrechnungen bleiben stehen)

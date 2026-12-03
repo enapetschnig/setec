@@ -156,7 +156,9 @@ async function oberflaeche() {
     await pc.goto(`${APP_URL}/einstellungen?bereich=email`);
     const liste = pc.locator('[data-pruef="ungelesene-mails"]');
     await liste.waitFor({ timeout: 20000 });
-    ok(await liste.locator("li").count() === 5, "Einstellungen → E-Mail: „Nicht gelesene Mails“ (5)");
+    // Nur die eigenen zählen: mit Echtdaten (testumgebung daten) stehen dort auch fremde ungelesene Mails
+    const eigene = (ort) => ort.locator("li").filter({ hasText: new RegExp(MAILS.map((m) => m.replace(/[.]/g, "\\.")).join("|")) });
+    ok(await eigene(liste).count() === 5, "Einstellungen → E-Mail: „Nicht gelesene Mails“ (5)");
     ok((await liste.textContent()).includes("ist zu groß für die KI"), "… mit Grund");
     const href = await liste.locator("a", { hasText: "In Gmail öffnen" }).first().getAttribute("href");
     ok(/^https:\/\/mail\.google\.com\/mail\/\?authuser=[^#]+#all\/zz-/.test(href ?? ""), `… und Link nach Gmail (${href})`);
@@ -180,9 +182,13 @@ async function oberflaeche() {
     await handy.goto(`${APP_URL}/eingang`);
     const hinweis = handy.locator('[data-pruef="ungelesen-hinweis"]');
     await hinweis.waitFor({ timeout: 20000 });
-    ok(/5 Mails aus dem Postfach konnte die App nicht lesen/.test(await hinweis.textContent()), "/eingang: Hinweis mit Anzahl");
+    const seit14 = new Date(Date.now() - 14 * 86_400_000).toISOString();
+    const { count: fremde } = await sb.from("postfach_mails").select("id", { count: "exact", head: true })
+      .not("ungelesen", "is", null).gte("created_at", seit14).not("postfach", "in", `(${MAILS.join(",")})`);
+    const gesamt = Math.min(50, 5 + (fremde ?? 0));
+    ok(new RegExp(`${gesamt} Mails aus dem Postfach konnte die App nicht lesen`).test(await hinweis.textContent()), `/eingang: Hinweis mit Anzahl (${gesamt})`);
     await hinweis.getByRole("button", { name: "Ansehen" }).click();
-    ok(await hinweis.locator("li").count() === 5, "aufgeklappt: die Mails");
+    ok(await eigene(hinweis).count() === 5, "aufgeklappt: die Mails");
     await handy.screenshot({ path: `${BILDER}/postfach-ungelesen-handy.png`, fullPage: true });
     const breite = await handy.evaluate(() => document.documentElement.scrollWidth);
     ok(breite <= 390, `Handy: nichts ragt seitlich hinaus (${breite} px)`);

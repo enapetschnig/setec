@@ -181,6 +181,10 @@ try {
   const bestStatus = (await admin.from("bestellungen").select("status")).data ?? [];
   const unterwegsDb = bestStatus.filter((b) => b.status === "bestellt" || b.status === "teilgeliefert").length;
   const offenDb = unterwegsDb + bestStatus.filter((b) => b.status === "entwurf").length;
+  // Rechnungsentwürfe wie die Bestellungen aus der Datenbank: andere Tests lassen ihre Entwürfe stehen
+  // (regie-ohne-projekt: Rechnung aus dem Bericht bleibt Entwurf, sonst wäre der Bericht wieder offen)
+  const { count: entwuerfeDb } = await admin.from("belege").select("id", { count: "exact", head: true }).eq("typ", "rechnung").eq("status", "entwurf");
+  const entwuerfeText = `${entwuerfeDb} ${entwuerfeDb === 1 ? "Rechnung" : "Rechnungen"} noch Entwurf`;
 
   // ── Erwartung, selbst gerechnet ──────────────────────────────────────
   const rechnungen = [RA, RB, RC, RD, RE].map((r) => ({ ...r, bezahlt_am: r.zahlung ?? null }));
@@ -307,7 +311,7 @@ try {
     [`${opUeber} Rechnungen sind überfällig`, "/offene-posten?filter=ueberfaellig"],
     [`${offenePosten.length} offene Rechnungen · ${eur(opSumme)}`, "/offene-posten?filter=alle"],
     ["1 Angebot wartet auf Antwort", "/angebote?filter=offen"],
-    ["1 Rechnung noch Entwurf", "/rechnungen?filter=entwurf"],
+    [entwuerfeText, "/rechnungen?filter=entwurf"],
     [`${skonto.length} Rechnung: Skonto läuft in 3 Tagen ab`, "/eingang?filter=skonto"],
     [`${pruefen.length} Eingangsrechnungen prüfen und freigeben`, "/eingang"],
     [`${ueberweisen.length} Rechnung überweisen · ${eur(970)}`, "/eingang?filter=freigegeben"],
@@ -329,7 +333,7 @@ try {
   await gehe("/angebote?filter=offen", /ZZAN-1/);
   ok(await chipZahl("Status", "Ohne Antwort") === 1 && await zeilen("ZZAN-2") === 0, "Angebote: Ohne Antwort 1 (verrechnetes nicht)");
   await gehe("/rechnungen?filter=entwurf", /Entwurf/);
-  ok(await chipZahl("Status", "Entwürfe") === 1, "Rechnungen: Entwürfe 1");
+  ok(await chipZahl("Status", "Entwürfe") === entwuerfeDb, `Rechnungen: Entwürfe ${entwuerfeDb}`);
   await gehe("/eingang?filter=skonto", /ZZER-J/);
   ok(await chipZahl("Status", "Skonto läuft ab") === skonto.length && await zeilen("ZZER-K") === 0, `Eingang: Skonto läuft ab ${skonto.length}, Lastschrift nicht`);
   ok((await text()).includes(`${eur(30)} Skonto bis`), "Eingang Skonto: Skonto-Betrag in der Zeile");

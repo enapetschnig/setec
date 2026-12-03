@@ -75,7 +75,7 @@ try {
     const name = breite === 1280 ? "ZZ Martin Außendienst" : "ZZ Eva Innendienst";
     const funktion = breite === 1280 ? "Außendienst" : "Innendienst";
     await page.goto(`${APP_URL}/kunden?art=lieferant&k=${lief.id}`);
-    await page.getByRole("button", { name: "Person" }).click();
+    await page.getByRole("button", { name: "Person", exact: true }).click(); // exact: mit Echtdaten heißen Kontakte „Person N …“
     await page.locator("#kp-name").fill(name);
     await page.getByRole("button", { name: funktion, exact: true }).click();
     await page.locator("#kp-tel").fill("0664 1234567");

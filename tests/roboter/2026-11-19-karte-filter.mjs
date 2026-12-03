@@ -104,12 +104,16 @@ try {
   ok(await warteAuf("Huber"), `dazu „ab 15 kWp“: nur Huber (${await namen()})`);
   ok(adresse().get("kwp") === "15" && adresse().get("filter") === "begrenzt", "?kwp=15&filter=begrenzt in der Adresse");
   ok(await chip("ab 15 kWp").getAttribute("aria-pressed") === "true" && await chip("alle").getAttribute("aria-pressed") === "false", "Chip „ab 15 kWp“ gewählt");
-  ok(await page.getByText(/^1 auf der Karte · 15,2 kWp$/).count() === 1, "Zähler unter der Karte: „1 auf der Karte · 15,2 kWp“");
+  // Mit Echtdaten (testumgebung daten) passen auch fremde Kontakte → dann zählt der Zähler alle Punkte auf der Karte
+  const allePunkte = await page.locator(".leaflet-marker-icon").count();
+  if (allePunkte === 1) ok(await page.getByText(/^1 auf der Karte · 15,2 kWp$/).count() === 1, "Zähler unter der Karte: „1 auf der Karte · 15,2 kWp“");
+  else ok(await page.getByText(/^[\d.\s]+ auf der Karte · [\d.,\s]+ kWp$/).count() === 1, "Zähler unter der Karte: „… auf der Karte · … kWp“ (mit fremden Kontakten, Zahl nicht prüfbar; de-AT trennt Tausender mit Leerzeichen)");
   ok(await breitOk(), "Handy: mit gewählten Filtern ohne waagrechtes Scrollen");
   await page.screenshot({ path: `${BILDER}/karte-filter-handy.png` });
 
   // Kärtchen am Punkt
-  await punkte.first().click();
+  // Mit Echtdaten liegen fremde Punkte darüber (gleicher Ort) — den eigenen Punkt direkt anklicken
+  await punkte.first().dispatchEvent("click");
   const popup = page.locator("[data-karten-popup]");
   await popup.waitFor({ timeout: 10000 });
   const popupText = (await popup.innerText()).replace(/\s+/g, " ");

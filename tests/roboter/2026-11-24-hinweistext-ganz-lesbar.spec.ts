@@ -39,7 +39,8 @@ test("PC: langer Hinweistext, lange Bezeichnung und Einleitung sind ganz lesbar,
   const bez = page.getByLabel("Bezeichnung 1", { exact: true });
   const NAME = `${LAUF} SOLAX Triple Power S36 Speicher Set 11 kWh bestehend aus Controller, drei Batteriemodulen und Sockel samt Kabelsatz`;
   await bez.fill(NAME);
-  await bez.press("Escape");
+  // Kein Escape: das holt laut Regel (Tauschen in der Zeile, 24.11.) den alten Text zurück, sobald die Trefferliste
+  // offen ist — mit Echtdaten findet „SOLAX …“ Artikel. Enter ohne gewählten Treffer behält den getippten Text.
   await bez.press("End");
   await bez.press("Enter");
   await expect(bez).toHaveValue(NAME);

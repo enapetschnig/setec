@@ -79,6 +79,8 @@ try {
     console.log("— Monteur 390 px");
     await page.goto(`${APP_URL}/regie/neu?kunde=${kunde.id}`);
     await page.getByLabel("Durchgeführte Arbeiten").waitFor({ timeout: 15000 });
+    // Die Adresse kommt erst, wenn die Kontaktliste geladen ist (mit Echtdaten über 1000 Kontakte, in Häppchen)
+    await page.waitForFunction(() => document.querySelector("#rb-strasse")?.value, null, { timeout: 15000 }).catch(() => {});
     ok((await page.locator("#rb-strasse").inputValue()) === "Hauptstraße 7"
       && (await page.getByLabel("Ort", { exact: true }).inputValue()) === "Kindberg", "Einsatzort aus der Kundenadresse vorbelegt");
     ok(await page.getByText(KUNDE).first().isVisible(), "Kunde gewählt");
@@ -156,7 +158,9 @@ try {
     await block.waitFor({ timeout: 15000 });
     ok(await block.getByText(KUNDE).first().isVisible(), "Bericht steht unter „Noch nicht verrechnet“");
     await page.screenshot({ path: `/tmp/zzr-rechnungen.png`, fullPage: false });
-    await block.getByRole("button", { name: /Rechnung daraus/ }).first().click();
+    // Die eigene Zeile — mit Echtdaten oder nach früheren Läufen stehen dort auch fremde Berichte
+    const gruppenVorher = await block.locator(":scope > ul > li").count();
+    await block.getByRole("listitem").filter({ hasText: KUNDE }).first().getByRole("button", { name: /Rechnung daraus/ }).click();
     await page.waitForURL(/belege\/neu/);
     await page.waitForTimeout(2500);
     await page.screenshot({ path: `/tmp/zzr-rechnung-neu.png`, fullPage: true });
@@ -178,7 +182,9 @@ try {
 
     await page.goto(`${APP_URL}/rechnungen`);
     await page.waitForTimeout(2500);
-    ok(!(await page.getByRole("region", { name: "Noch nicht verrechnet" }).count()), "Block ausgeblendet, wenn nichts mehr offen ist");
+    const rest = page.getByRole("region", { name: "Noch nicht verrechnet" });
+    if (gruppenVorher === 1) ok(!(await rest.count()), "Block ausgeblendet, wenn nichts mehr offen ist");
+    else ok(!(await rest.getByText(KUNDE).count()), "eigener Bericht nicht mehr unter „Noch nicht verrechnet“ (fremde bleiben)");
     await ctx.close();
   }
 } finally {
